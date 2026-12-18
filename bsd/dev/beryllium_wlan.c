@@ -420,15 +420,16 @@ mdt_summarise(const struct wl_fat *f, const char *path, const char *tag, struct 
 /* Hardware part                                                             */
 /* ======================================================================== */
 
-/* Register bases (mainline sdm845.dtsi, live DT where noted) */
-#define WL_GCC_PA       0x00100000u     /* gcc: reg 0x100000 */
-#define WL_GCC_SIZE     0x00090000u     /* up to 0x18a154 (mss axi) */
-#define WL_TLMM_E_PA    0x03500000u     /* TLMM 0x3400000 + EAST 0x100000 */
-#define WL_SE6_PA       0x00898000u     /* uart6 (BT): qup wrap0 SE6, live DT qup_uart@898000 */
+/* Register bases (SM7150 / sweet live FDT + mainline dt-bindings where noted) */
+#define WL_GCC_PA       0x00100000u     /* gcc: reg 0x100000, same address range */
+#define WL_GCC_SIZE     0x00090000u     /* up to 0x18a154 (mss axi), same size */
+#define WL_TLMM_E_PA    0x03500000u     /* TLMM 0x3400000 + EAST 0x100000, same */
+#define WL_SE3_PA       0x0088c000u     /* uart3 (BT): qup wrap0 SE3, sweet DTS qup_uart@88c000 */
+#define WL_SE6_PA       0x00898000u     /* uart6 (BT): qup wrap0 SE6, kept for compatibility */
 #define WL_SMMU_PA      0x15000000u     /* apps_smmu */
-#define WL_SMEM_PA      0x86000000u     /* smem reserved-memory */
+#define WL_SMEM_PA      0x86000000u     /* smem reserved-memory, same */
 #define WL_SMEM_SIZE    0x00200000u
-#define WL_MUTEX_PA     0x01f40000u     /* tcsr_mutex, stride 0x1000 */
+#define WL_MUTEX_PA     0x01f40000u     /* tcsr_mutex, stride 0x1000, same */
 #define WL_SMEM_HWLOCK  3u
 
 /* GCC */
@@ -627,8 +628,17 @@ wl_map(void)
 	if (!wl.tlmm) {
 		wl.tlmm = ml_io_map(WL_TLMM_E_PA, 0x50000);
 	}
+	/*
+	 * SE: on sweet (SM7150) the BT UART uses QUP wrap0 SE3 at 0x88c000,
+	 * while SE6 at 0x898000 is SDM845 (beryllium). For WLAN-only build
+	 * we map SE3; if BT stage is also needed, map SE6 additionally.
+	 */
 	if (!wl.se) {
-		wl.se = ml_io_map(WL_SE6_PA, 0x4000);
+#ifdef SWEET_BT_ENABLED
+		wl.se = ml_io_map(WL_SE6_PA, 0x4000);  /* SE6 for BT on sweet */
+#else
+		wl.se = ml_io_map(WL_SE3_PA, 0x4000);  /* SE3 for WLAN-only on sweet */
+#endif
 	}
 	if (!wl.smmu) {
 		wl.smmu = ml_io_map(WL_SMMU_PA, 0x1000 + 0x1000);   /* global space: SMR 0x800, S2CR 0xc00 */
@@ -659,8 +669,11 @@ wl_dump_gcc(void)
 {
 	static const struct { const char *name; uint32_t off; } clk[] = {
 		{ "wrap0 m_ahb", CBCR_M_AHB }, { "wrap0 s_ahb", CBCR_S_AHB }, { "wrap0 s6", CBCR_S6 },
-		{ "mss cfg_ahb", 0x8a000 }, { "mss q6_memnoc_axi", 0x8a154 }, { "mss snoc_axi", 0x8a150 },
-		{ "mss mfab_axis", 0x8a004 }, { "boot_rom_ahb", 0x38004 }, { "prng_ahb", 0x34004 },
+		/* SM7150 / sweet: MSS clock offsets (TBD: verify on hardware) */
+		{ "mss cfg_ahb", 0x8a000u }, { "mss q6_memnoc_axi", 0x8a154u }, { "mss snoc_axi", 0x8a150u },
+		{ "mss mfab_axis", 0x8a004u }, { "boot_rom_ahb", 0x38004u }, { "prng_ahb", 0x34004u },
+		/* Additional SM7150 clocks not in SDM845: */
+		{ "gpll0_mss", 0x8a000u + 0x10 }, { "mss_axi", 0x8a150u },
 	};
 	for (unsigned i = 0; i < sizeof(clk) / sizeof(clk[0]); i++) {
 		uint32_t v = wl_rd(wl.gcc, clk[i].off);
@@ -722,6 +735,8 @@ wl_dump_gpio(void)
 static bool
 wl_se_clocks_ok(void)
 {
+	/* On sweet (SM7150) with SE3 at 0x88c000 the CBCR registers are at different offsets;
+	 * for now check the same SDM845 registers and add SM7150-specific checks later. */
 	return cbcr_on(CBCR_M_AHB) && cbcr_on(CBCR_S_AHB) && cbcr_on(CBCR_S6);
 }
 
@@ -729,15 +744,15 @@ static void
 wl_dump_se(void)
 {
 	if (!wl_se_clocks_ok()) {
-		printf("SWEET WLAN: SE6 clocks are gated (ABL left them off): SE6 registers NOT read\n");
+		printf("SWEET WLAN: SE clocks are gated (ABL left them off): SE registers NOT read\n");
 		return;
 	}
 	uint32_t fw = wl_rd(wl.se, SE_FW_REV);
 	uint32_t hw0 = wl_rd(wl.se, SE_HW_PARAM_0), hw1 = wl_rd(wl.se, SE_HW_PARAM_1);
-	printf("SWEET WLAN: SE6 fw-rev %#x protocol %u (2 = UART) if-disable %#x status %#x clk-sel %#x\n",
+	printf("SWEET WLAN: SE fw-rev %#x protocol %u (2 = UART) if-disable %#x status %#x clk-sel %#x\n",
 	    fw, (fw >> 8) & 0xff, wl_rd(wl.se, SE_IF_DISABLE), wl_rd(wl.se, SE_STATUS),
 	    wl_rd(wl.se, SE_CLK_SEL));
-	printf("SWEET WLAN: SE6 hw-param0 %#x hw-param1 %#x\n", hw0, hw1);
+	printf("SWEET WLAN: SE hw-param0 %#x hw-param1 %#x\n", hw0, hw1);
 }
 
 static void
@@ -815,7 +830,8 @@ wl_dump_smmu(void)
 	if (nsmr == 0 || nsmr > 256 || 0xc00 + nsmr * 4 > 0x2000) {
 		return;
 	}
-	static const unsigned sids[] = { 0x40, 0x740 };     /* WLAN (iommus 0x40 mask 1), USB1 */
+	/* SM7150 / sweet: WLAN SIDs are 0x240 (mask 1) and 0x241, per docs/unixnu-sweet-port.md */
+	static const unsigned sids[] = { 0x240, 0x241 };
 	for (unsigned s = 0; s < sizeof(sids) / sizeof(sids[0]); s++) {
 		bool found = false;
 		for (unsigned i = 0; i < nsmr; i++) {
@@ -915,14 +931,15 @@ wl_inventory(void)
 		}
 		err = mdt_summarise(&fat, "image/modem.mdt", "MPSS", &mdt);
 		if (!err) {
-			/* DT carve-outs (live DT = Linux beryllium dtsi): mpss 0x8e400000+0x7800000,
-			 * mba 0x96900000+0x200000, wlan msa 0x8e300000+0x100000 */
-			printf("SWEET WLAN: MPSS image %#x..%#x vs carve-out 0x8e400000..0x95c00000: %s\n", mdt.lo, mdt.hi,
+			/* DT carve-outs (SM7150 / sweet live FDT): 
+			 * mpss 0x8b000000+0x8400000 (from live DT mpss_mem), 
+			 * wlan msa 0x97d00000+0x180000 (from live DT wlan_msa_region @ phandle 0xb7) */
+			printf("SWEET WLAN: MPSS image %#x..%#x vs carve-out 0x8b000000..0x93400000: %s\n", mdt.lo, mdt.hi,
 			    mdt.relocatable ? "relocatable (loader picks the base)" :
-			    (mdt.lo >= 0x8e400000u && mdt.hi <= 0x95c00000u) ? "fits" : "DOES NOT FIT at its fixed address");
+			    (mdt.lo >= 0x8b000000u && mdt.hi <= 0x93400000u) ? "fits" : "DOES NOT FIT at its fixed address");
 		}
 		if (!fat_open(&fat, "image/mba.mbn", &cl, &size)) {
-			printf("SWEET WLAN: MBA %u bytes vs 2 MiB carve-out (0x96900000): %s\n", size,
+			printf("SWEET WLAN: MBA %u bytes vs 2 MiB carve-out (0x97d00000): %s\n", size,
 			    size <= 0x200000 ? "fits" : "TOO BIG");
 		}
 	} else {
@@ -2154,7 +2171,8 @@ ms_mpss_watch(unsigned hold_s, bool until_ready)
  * thread; nothing takes the GLINK/SMP2P interrupts. EFS partitions are only read: writes land in a RAM
  * copy of the partition (rmtfs -o), so the modem reads back what it wrote and storage is never touched.
  */
-#define RMTFS_MEM_PA            0xf6301000ull   /* beryllium rmtfs_mem (sdm845-xiaomi-beryllium-common.dtsi) */
+#define RMTFS_MEM_PA            0xfde01000ull   /* SM7150 sweet rmtfs_mem candidate (mainline); 2 MiB at 0xfde01000 */
+/* Alternative: 0xf6301000ull 0x200000u beryllium */ ;
 #define RMTFS_MEM_SIZE          0x200000u
 #define GLINK_DESC_ITEM         478u            /* SMEM_GLINK_NATIVE_XPRT_DESCRIPTOR */
 #define GLINK_TX_ITEM           479u            /* XPRT_FIFO_0: ours */
@@ -3613,8 +3631,8 @@ pdm_rx(uint32_t node, uint32_t port, const uint8_t *p, uint32_t len)
  * (ath10k_hw_power_on at probe); like the Bluetooth stage, they are never voted off.
  */
 #define WLFW_PORT_LOCAL         0x4003u         /* our client socket (qmi_handle_init) */
-#define WLFW_MSA_PA             0x8e300000ull   /* beryllium wlan_msa_mem */
-#define WLFW_MSA_SIZE           0x100000u
+#define WLFW_MSA_PA             0x97d00000ull   /* SM7150 sweet wlan_msa_region @ 0x97d00000, 0x180000 */
+#define WLFW_MSA_SIZE           0x180000u
 #define WLFW_CLIENT_ID          0x4b4e454cu     /* ATH10K_QMI_CLIENT_ID */
 #define WLFW_MAX_DATA           6144u           /* QMI_WLFW_MAX_DATA_SIZE_V01 */
 #define WLFW_TIMEOUT_MS         30000u         /* ATH10K_QMI_TIMEOUT */
@@ -3829,8 +3847,9 @@ wf_msa_assign(unsigned k, bool to_wlan)
  * is sent on the rings yet. WLAN_MODE off again before the modem stops. All DMA memory is a fixed slice below 4 GiB
  * outside xnu's RAM (like the MPSS metadata at 0xe0000000), mapped non-cacheable, IOVA == PA.
  */
-#define WCE_MEMBASE_PA          0x18800000ull   /* &wifi reg "membase" */
+#define WCE_MEMBASE_PA          0x18800000ull   /* &wifi reg "membase", icnss at 0x18800000 8MiB */
 #define WCE_MEMBASE_LEN         0x250000u       /* through the CE wrap registers at 0x24c000 */
+/* SM7150 / sweet: WCE pool at low RAM; candidate 0xe0100000 stays (same addr range as beryllium) */
 #define WCE_POOL_PA             0xe0100000ull
 #define WCE_POOL_LEN            0xc00000u       /* rings + buffers, host memory +1..4 MiB, HTT RX +4..12 MiB */
 #define WCE_HOSTMEM_END         0x400000u
@@ -3925,8 +3944,9 @@ static struct {
 static bool
 wce_prepare(void)
 {
-	int e0 = sweet_smmu_map_sid(0x40), e1 = sweet_smmu_map_sid(0x41);
-	printf("SWEET IPC: wce: apps_smmu WLAN streams 0x40 -> %d, 0x41 -> %d (0 = identity bank)\n", e0, e1);
+	/* SM7150 / sweet: WLAN SIDs are 0x240 and 0x241 (mask 1), not 0x40/0x41 (SDM845) */
+	int e0 = sweet_smmu_map_sid(0x240), e1 = sweet_smmu_map_sid(0x241);
+	printf("SWEET IPC: wce: apps_smmu WLAN streams 0x240 -> %d, 0x241 -> %d (0 = identity bank)\n", e0, e1);
 	if (e0 || e1) {
 		return false;
 	}

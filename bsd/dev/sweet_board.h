@@ -76,4 +76,14 @@ sweet_board_beryllium(void)
 	return cached == 1;
 }
 
+static inline bool
+sweet_board_sweet(void)
+{
+	static int cached = -2;
+	if (cached < 0) {
+		cached = sweet_board_is("xiaomi,sweet") ? 1 : 0;
+	}
+	return cached == 1;
+}
+
 #endif /* _SWEET_BOARD_H_ */

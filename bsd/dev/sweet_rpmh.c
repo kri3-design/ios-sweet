@@ -378,10 +378,18 @@ rh_send(uint32_t address, unsigned mv, bool enable)
  * l25a 3.3 V (ch0). s4a 1.8 V is a fixed always-on rail: never voted here.
  * An allow-list on purpose: the PMIC4 LDO policy (HPM mode 7) must not be
  * applied to arbitrary cmd-db resources.
+ *
+ * Sweet (Redmi Note 10 Pro, SM7150) WCN3990 rails:
+ * ldoa9 624..760 mV (cx), ldoc1 1616..1984 mV (rfa), ldoc2 1200..1352 mV (rfa),
+ * ldoc10 3200..3312 mV (rfa). ldoc11 NOT used for WLAN on SM7150.
  */
 static const struct { const char *res; unsigned lo, hi; } rh_wcn_rails[] = {
+	/* Beryllium (Poco F1) */
 	{ "ldoa5", 800, 800 }, { "ldoa7", 1800, 1800 }, { "ldoa17", 1304, 1304 },
 	{ "ldoa23", 3300, 3312 }, { "ldoa25", 3300, 3312 },
+	/* Sweet (Redmi Note 10 Pro) */
+	{ "ldoa9", 624, 760 }, { "ldoc1", 1616, 1984 }, { "ldoc2", 1200, 1352 },
+	{ "ldoc10", 3200, 3312 },
 };
 
 /*
@@ -392,7 +400,7 @@ static const struct { const char *res; unsigned lo, hi; } rh_wcn_rails[] = {
 int
 sweet_rpmh_rfclk_enable(const char *res)
 {
-	if (!sweet_board_beryllium() || !res || strcmp(res, "rfclka2")) {
+	if (!sweet_board_beryllium() && !sweet_board_sweet() || !res || strcmp(res, "rfclka2")) {
 		printf("SWEET RPMH: %s is not an allowed RF clock\n", res ? res : "(null)");
 		return EINVAL;
 	}
@@ -442,7 +450,7 @@ int
 sweet_rpmh_vreg_set(const char *res, unsigned mv, bool enable)
 {
 	unsigned i;
-	if (!sweet_board_beryllium() || !res) {
+	if (!sweet_board_beryllium() && !sweet_board_sweet() || !res) {
 		return EINVAL;
 	}
 	for (i = 0; i < sizeof(rh_wcn_rails) / sizeof(rh_wcn_rails[0]); ++i) {
@@ -523,7 +531,7 @@ sweet_rpmh_arc_vote(const char *res, bool max)
 {
 	static const char *const allowed[] = { "cx.lvl", "mx.lvl", "mss.lvl" };
 	unsigned i;
-	if (!sweet_board_beryllium() || !res) {
+	if (!sweet_board_beryllium() && !sweet_board_sweet() || !res) {
 		return EINVAL;
 	}
 	for (i = 0; i < sizeof(allowed) / sizeof(allowed[0]); ++i) {

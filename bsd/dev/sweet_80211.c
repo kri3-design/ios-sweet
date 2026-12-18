@@ -921,7 +921,7 @@ sweet80211_init(void)
 	struct ifnet_init_eparams init;
 	int stage = 0;
 
-	if (s8.stage != 0 || !sweet_board_beryllium()) {
+	if (s8.stage != 0 || !sweet_board_beryllium() && !sweet_board_sweet()) {
 		return;
 	}
 	(void)PE_parse_boot_argn("sweet80211", &stage, sizeof(stage));
