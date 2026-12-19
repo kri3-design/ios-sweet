@@ -584,10 +584,10 @@ index 3d9c06a..19f98de 100644
 +
  #endif /* _SWEET_BOARD_H_ */
 diff --git a/bsd/dev/sweet_rpmh.c b/bsd/dev/sweet_rpmh.c
-index 6ef2a78..19fdef3 100644
---- a/bsd/dev/sweet_rpmh.c	2026-12-19 14:43:15
-+++ b/bsd/dev/sweet_rpmh.c	2026-12-19 14:43:16
-@@ -855,7 +855,7 @@
+index 8bdc332..0a48d4e 100644
+--- a/bsd/dev/sweet_rpmh.c
++++ b/bsd/dev/sweet_rpmh.c
+@@ -855,7 +855,7 @@ sweet_rpmh_write(const char *res, unsigned n, const uint32_t *offsets, const uin
  	}
  	const bool clock = !strcmp(res, "rfclka2");
  	/* 0195: lcx.lvl/lmx.lvl, the ADSP's proxy votes (stock DT qcom,lpass vdd_lpi_cx/mx), for wland's `adsp` boot */
@@ -596,16 +596,15 @@ index 6ef2a78..19fdef3 100644
  	if (rail < 0 && !clock && !arc) {
  		printf("SWEET RPMH: userland vote for %s refused (not a Wi-Fi/modem resource)\n", res);
  		return EPERM;
-@@ -880,5 +880,6 @@
+@@ -876,6 +876,7 @@ sweet_rpmh_write(const char *res, unsigned n, const uint32_t *offsets, const uin
  	int error = EIO;
  	struct rh_res found = {0};
  	uint32_t level[RH_ARC_MAX_LEVELS] = {0};
 +	uint32_t vote[RH_ARC_MAX_LEVELS] = {0};
  	unsigned count = 0;
-@@ -889,14 +890,23 @@
- 	error = rh_map();
- 	if (!error) {
- 		error = rh_lookup(res, arc ? RH_ARC : RH_VRM, &found);
+ 	if (rh_poisoned) {
+ 		printf("SWEET RPMH: previous uncertain transaction; refusing userland vote\n");
+@@ -887,12 +888,21 @@ sweet_rpmh_write(const char *res, unsigned n, const uint32_t *offsets, const uin
  	}
  	if (!error && arc) {
  		error = rh_arc_levels(&found, level, &count);
@@ -629,3 +628,4 @@ index 6ef2a78..19fdef3 100644
 +		error = rh_send_cmds(res, found.addr, arc ? 3u : 15u, offsets, arc ? vote : values, n,
  		    arc ? RH_ARC_TIMEOUT_US : RH_TIMEOUT_US, NULL);
  	}
+ out:
