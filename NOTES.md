@@ -7036,3 +7036,6 @@ What it took today (in order): 0058 HID services (Apple IOHIDFamily-1915 user cl
 - CI run 50622909525 failed: ms_pas_segments() was placed before the ms_mdt/ms_fat/ms_zero_nc helper definitions. Added forward declarations for them in the helper block at the top.
 - CI run 50628280143 built, booted on phone. Step 8 now loads all segments (`SWEET PAS: segment 2..30`, total 0x7ce9975); step 10 `PAS_AUTH_AND_RESET` failed with status=-3145796 (0xffcfffbc).
 - SM7150 downstream/mainline PAS does not hyp-assign the MPSS carve-out (`qcom,mem-protect-id` is absent; TZ grants Q6 access during auth). Removed the PAS hyp-assign steps 7/9 and the xfer calls in ms_pas_segments.
+- CI run 50634282472 (commit d1f48b2) built. Image boot/shim-boot-26-wifi-port-fixed4.img booted 2026-12-20; log logs/ios26/wifi-port-fixed4.log.
+  Step 10 `PAS_AUTH_AND_RESET` cmd 5 now returns status=0. `SWEET MSS: MPSS READY` and `SWEET PAS: MPSS READY` seen. WLFW up at 0:0x5f.
+  en0 published as Wi-Fi interface, scan completed and found 12 BSS (e.g. FASTWEB-L4F966, WINDTRE-96A4A8). Wi-Fi radio works.
