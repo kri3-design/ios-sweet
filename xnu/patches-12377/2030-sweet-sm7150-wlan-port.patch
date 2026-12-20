@@ -169,7 +169,7 @@ index c9940e1..b0640dc 100644
  } ms;
  
  static const char *const ms_arc_res[3] = { "cx.lvl", "mx.lvl", "mss.lvl" };
-@@ -1031,6 +1072,17 @@ static const char *const ms_arc_res[3] = { "cx.lvl", "mx.lvl", "mss.lvl" };
+@@ -1031,6 +1072,25 @@ static const char *const ms_arc_res[3] = { "cx.lvl", "mx.lvl", "mss.lvl" };
  static void ms_smp2p_kick(void);
  static bool ms_smp2p_in(const char *want, uint32_t *val);
  static void ms_ipc_teardown(void);
@@ -184,10 +184,18 @@ index c9940e1..b0640dc 100644
 +static bool ms_mpss_watch(unsigned hold_s, bool until_ready);
 +static bool ms_xfer(const char *what, uint64_t pa, uint64_t size, uint32_t *cur, bool local, bool remote);
 +static bool ms_step(int n, const char *what);
++static struct wl_fat ms_fat;
++static uint8_t *ms_mdt, *ms_meta;
++static uint32_t ms_mdt_len, ms_meta_len;
++static uint64_t ms_now_ms(void);
++static void ms_phdr(uint32_t i, struct elf32_phdr *ph);
++static bool ms_phdr_valid(const struct elf32_phdr *ph);
++static int ms_seg_open(uint32_t i, uint32_t *cl, uint32_t *size, char path[24]);
++static void ms_zero_nc(volatile uint8_t *p, uint64_t n);
  
  /*
   * Boot 32: the console stopped right after the stage-4 banner (USB console and persistent log are
-@@ -1115,6 +1166,118 @@ ms_scm_call(const struct ms_scm *in, struct ms_scm *out)
+@@ -1115,6 +1174,118 @@ ms_scm_call(const struct ms_scm *in, struct ms_scm *out)
  	return false;
  }
  
@@ -306,7 +314,7 @@ index c9940e1..b0640dc 100644
  /* physically contiguous, write-combined (non-cacheable) pages for TZ to read */
  static void *
  ms_dma_alloc(vm_size_t size, uint64_t *pa)
-@@ -2154,7 +2220,9 @@ ms_mpss_watch(unsigned hold_s, bool until_ready)
+@@ -2154,7 +2228,9 @@ ms_mpss_watch(unsigned hold_s, bool until_ready)
   * thread; nothing takes the GLINK/SMP2P interrupts. EFS partitions are only read: writes land in a RAM
   * copy of the partition (rmtfs -o), so the modem reads back what it wrote and storage is never touched.
   */
@@ -317,7 +325,7 @@ index c9940e1..b0640dc 100644
  #define RMTFS_MEM_SIZE          0x200000u
  #define GLINK_DESC_ITEM         478u            /* SMEM_GLINK_NATIVE_XPRT_DESCRIPTOR */
  #define GLINK_TX_ITEM           479u            /* XPRT_FIFO_0: ours */
-@@ -3613,8 +3681,8 @@ pdm_rx(uint32_t node, uint32_t port, const uint8_t *p, uint32_t len)
+@@ -3613,8 +3689,8 @@ pdm_rx(uint32_t node, uint32_t port, const uint8_t *p, uint32_t len)
   * (ath10k_hw_power_on at probe); like the Bluetooth stage, they are never voted off.
   */
  #define WLFW_PORT_LOCAL         0x4003u         /* our client socket (qmi_handle_init) */
@@ -328,7 +336,7 @@ index c9940e1..b0640dc 100644
  #define WLFW_CLIENT_ID          0x4b4e454cu     /* ATH10K_QMI_CLIENT_ID */
  #define WLFW_MAX_DATA           6144u           /* QMI_WLFW_MAX_DATA_SIZE_V01 */
  #define WLFW_TIMEOUT_MS         30000u         /* ATH10K_QMI_TIMEOUT */
-@@ -3692,18 +3760,39 @@ wf_fail(const char *why, uint16_t err)
+@@ -3692,18 +3768,39 @@ wf_fail(const char *why, uint16_t err)
  	wf.pending = 0;
  }
  
@@ -372,7 +380,7 @@ index c9940e1..b0640dc 100644
  		lp += (uint32_t)snprintf(log + lp, sizeof(log) - lp, " %s=%d", r[k].res, err);
  		lp = MIN(lp, (uint32_t)sizeof(log) - 1);
  		ok = err == 0;
-@@ -3716,7 +3805,15 @@ wf_rails(void)
+@@ -3716,7 +3813,15 @@ wf_rails(void)
  	 */
  	int rfclk = wl_gate("sweetrfclk");
  	if (ok && rfclk == 1) {
@@ -389,7 +397,7 @@ index c9940e1..b0640dc 100644
  		printf("SWEET IPC: wlfw: RF reference clock rfclka2 -> %d\n", err);
  		ipc_note(" rfclk %d;", err);
  		ok = err == 0;
-@@ -3829,8 +3926,9 @@ wf_msa_assign(unsigned k, bool to_wlan)
+@@ -3829,8 +3934,9 @@ wf_msa_assign(unsigned k, bool to_wlan)
   * is sent on the rings yet. WLAN_MODE off again before the modem stops. All DMA memory is a fixed slice below 4 GiB
   * outside xnu's RAM (like the MPSS metadata at 0xe0000000), mapped non-cacheable, IOVA == PA.
   */
@@ -400,7 +408,7 @@ index c9940e1..b0640dc 100644
  #define WCE_POOL_PA             0xe0100000ull
  #define WCE_POOL_LEN            0xc00000u       /* rings + buffers, host memory +1..4 MiB, HTT RX +4..12 MiB */
  #define WCE_HOSTMEM_END         0x400000u
-@@ -3925,8 +4023,9 @@ static struct {
+@@ -3925,8 +4031,9 @@ static struct {
  static bool
  wce_prepare(void)
  {
@@ -412,7 +420,7 @@ index c9940e1..b0640dc 100644
  	if (e0 || e1) {
  		return false;
  	}
-@@ -7378,6 +7477,181 @@ done:
+@@ -7378,6 +7485,181 @@ done:
  	return ready;
  }
  
@@ -594,7 +602,7 @@ index c9940e1..b0640dc 100644
  /*
   * A Wi-Fi gate: off by default, on by default with sweetwlan=5 (the long-lived service, docs/WIFI_IOS26_PHASE2.md
   * WL1); the boot-arg itself overrides either way (e.g. sweetscan=0 under sweetwlan=5).
-@@ -9490,7 +9764,33 @@ wl_thread(void *arg, wait_result_t wr)
+@@ -9490,7 +9772,33 @@ wl_thread(void *arg, wait_result_t wr)
  	} else if (wl.stage == 3) {
  		wl_inventory();
  	} else if (wl.stage == 4 || wl.stage == 5) {
@@ -629,7 +637,7 @@ index c9940e1..b0640dc 100644
  	}
  out:
  	(void)thread_terminate(current_thread());
-@@ -9503,13 +9803,18 @@ beryllium_wlan_init(void)
+@@ -9503,13 +9811,18 @@ beryllium_wlan_init(void)
  	unsigned stage = 0, delay_s = 90;
  	thread_t thread;
  

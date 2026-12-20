@@ -7033,3 +7033,4 @@ What it took today (in order): 0058 HID services (Apple IOHIDFamily-1915 user cl
 
 - wl_pas() used ms_mpss_segments() (Bergamota 1111) which needs MSS_MPSS_PA/RMB; in PAS mode ms.rmb is NULL and carve-out is SWEET_MPSS_PA. Step 8 crashed/hung.
 - Added ms_pas_segments() using SWEET_MPSS_PA, no RMB. Step 8 updated.
+- CI run 50622909525 failed: ms_pas_segments() was placed before the ms_mdt/ms_fat/ms_zero_nc helper definitions. Added forward declarations for them in the helper block at the top.
