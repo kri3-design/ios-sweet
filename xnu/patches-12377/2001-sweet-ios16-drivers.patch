@@ -21048,7 +21048,7 @@ index 0000000..dfe734d
 + * configured iOS 16 wallpaper) aborts without one; sweetm2extra=0 disables. */
 +bool extra_client(const char *name)
 +{
-+ static const char *const names[]={"AegirPoster"};
++ static const char *const names[]={"AegirPoster","PosterBoard","CollectionsPoster"};
 + for(const char *n:names)if(!strcmp(name,n))return true;
 + return false;
 +}
