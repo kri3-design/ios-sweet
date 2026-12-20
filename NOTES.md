@@ -57,9 +57,22 @@
   assert is not found yet; watch for recurrence.
 - Helper tools installed on phone /usr/local/bin: runas501, pk, pls, appinfo, extinfo, lsdump, prsdump/prstypes/
   prsrefresh (PRSService method dump), plus existing sweetposterset/sweetshot/sweettouch/sweetopen/sweetlegacywall.
-- NEXT: reboot test (LS csstore + CC plist + PosterBoard config persistence); add more posters the same way (copy
-  another tendies descriptor -> new UUID + id, DB rows); home-screen wallpaper/poster check after unlock; check
-  backboardd QuartzCore assert if the UI crashes again (needs sweetdtlog=backboardd or a spindump).
+- REBOOT TEST (2026-12-20 ~18:00, asked by user): `sweetreboot fastboot` then fastboot boot of the same
+  boot/shim-boot-26-wifi-port-fixed5.img; SSH up in ~33 s. PERSISTED: LS csstore files in
+  /private/var/mobile/Containers/Data/InternalDaemon/463626F7-49F5-4E63-9325-068B38424ED3C/Library/Caches,
+  CC plist (1882 bytes, 5-control layout), PosterBoard config UUID + DB (sweetposterset --list = 1 config
+  SELECTED, LockScreen, descriptor 48213), lock-screen wallpaper (RollingHills) + clock shown after display came up.
+  ISSUE after cold boot: screen stayed black (sweetshot 2 = 540x1200, 0% non-black) while SpringBoard/backboardd
+  ran (early pids 65/28, then 418/420 after one restart); lock-key presses did not make it show. `kill -9
+  <backboardd>` (418) made launchd restart backboardd + SpringBoard (pids 678/681) and the lock screen came back
+  (100% non-black screenshot, wallpaper + clock; lock key toggles black/visible). Live kernel/NSLog listener on host
+  UDP 5140 (boot/listen-console.py) during the black state showed backboardd still rendering/swapping at ~24 fps
+  (sweet_fb swaps_s=23.87, mode=copy) and SpringBoard alive; no crash report. Cause not found. So after any reboot,
+  if the screen is black, kill backboardd. CC gallery + app launch not re-tested after this boot (phone locked;
+  CC swipe from lock screen did nothing, lock key works).
+- NEXT: add more posters the same way (copy another tendies descriptor -> new UUID + id, DB rows); home-screen
+  wallpaper/poster check after unlock; check backboardd QuartzCore assert if the UI crashes again; investigate the
+  black-screen-after-boot (kill backboardd workaround).
 
 ## 2026-11-17 20:20 IST: build 36 did NOT stop the flicker -> real cause = copy-mode SwapWait (xnu 2011); CC; wallpaper
 - 26bE again (logs/boot-26bEc.txt, 19:55); sync-commit file removed; build 36 installed (SweetMetal2 df6ee466,
