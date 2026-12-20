@@ -7034,3 +7034,5 @@ What it took today (in order): 0058 HID services (Apple IOHIDFamily-1915 user cl
 - wl_pas() used ms_mpss_segments() (Bergamota 1111) which needs MSS_MPSS_PA/RMB; in PAS mode ms.rmb is NULL and carve-out is SWEET_MPSS_PA. Step 8 crashed/hung.
 - Added ms_pas_segments() using SWEET_MPSS_PA, no RMB. Step 8 updated.
 - CI run 50622909525 failed: ms_pas_segments() was placed before the ms_mdt/ms_fat/ms_zero_nc helper definitions. Added forward declarations for them in the helper block at the top.
+- CI run 50628280143 built, booted on phone. Step 8 now loads all segments (`SWEET PAS: segment 2..30`, total 0x7ce9975); step 10 `PAS_AUTH_AND_RESET` failed with status=-3145796 (0xffcfffbc).
+- SM7150 downstream/mainline PAS does not hyp-assign the MPSS carve-out (`qcom,mem-protect-id` is absent; TZ grants Q6 access during auth). Removed the PAS hyp-assign steps 7/9 and the xfer calls in ms_pas_segments.
