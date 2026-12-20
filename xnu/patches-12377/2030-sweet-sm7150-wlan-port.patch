@@ -169,7 +169,7 @@ index c9940e1..b0640dc 100644
  } ms;
  
  static const char *const ms_arc_res[3] = { "cx.lvl", "mx.lvl", "mss.lvl" };
-@@ -1031,6 +1072,16 @@ static const char *const ms_arc_res[3] = { "cx.lvl", "mx.lvl", "mss.lvl" };
+@@ -1031,6 +1072,17 @@ static const char *const ms_arc_res[3] = { "cx.lvl", "mx.lvl", "mss.lvl" };
  static void ms_smp2p_kick(void);
  static bool ms_smp2p_in(const char *want, uint32_t *val);
  static void ms_ipc_teardown(void);
@@ -179,6 +179,7 @@ index c9940e1..b0640dc 100644
 +static bool ms_qmp_send(const char *msg);
 +static bool ms_mdt_prepare(void);
 +static bool ms_mpss_segments(void);
++static bool ms_pas_segments(void);
 +static bool ms_smp2p_out_setup(void);
 +static bool ms_mpss_watch(unsigned hold_s, bool until_ready);
 +static bool ms_xfer(const char *what, uint64_t pa, uint64_t size, uint32_t *cur, bool local, bool remote);
@@ -186,7 +187,7 @@ index c9940e1..b0640dc 100644
  
  /*
   * Boot 32: the console stopped right after the stage-4 banner (USB console and persistent log are
-@@ -1115,6 +1166,21 @@ ms_scm_call(const struct ms_scm *in, struct ms_scm *out)
+@@ -1115,6 +1166,118 @@ ms_scm_call(const struct ms_scm *in, struct ms_scm *out)
  	return false;
  }
  
@@ -202,6 +203,103 @@ index c9940e1..b0640dc 100644
 +	bool ok = (int32_t)out.a[0] == 0 && (int32_t)out.a[1] == 0;
 +	printf("SWEET PAS: cmd %u: status=%d result=%d\n", cmd, (int32_t)out.a[0], (int32_t)out.a[1]);
 +	sweet_log_sync();
++	return ok;
++}
++
++/* sweet PAS: load ELF segments into SWEET_MPSS_PA (no RMB) */
++static bool
++ms_pas_segments(void)
++{
++	struct elf32_ehdr eh;
++	memcpy(&eh, ms_mdt, sizeof(eh));
++	uint32_t min_addr = ~0u;
++	bool relocate = false;
++	for (uint32_t i = 0; i < eh.e_phnum; i++) {
++		struct elf32_phdr ph;
++		ms_phdr(i, &ph);
++		if (ms_phdr_valid(&ph)) {
++			relocate |= (ph.p_flags & MDT_RELOCATABLE) != 0;
++			min_addr = MIN(min_addr, ph.p_paddr);
++		}
++	}
++	if (min_addr == ~0u) {
++		printf("SWEET PAS: modem.mdt has no loadable segment\n");
++		return false;
++	}
++	ms.mpss_loading = true;
++	(void)ms_xfer("mpss reclaim", SWEET_MPSS_PA, SWEET_MPSS_SIZE, &ms.mpss_perm, true, false);
++	if (!ms_xfer("mpss share", SWEET_MPSS_PA, SWEET_MPSS_SIZE, &ms.mpss_perm, true, true)) {
++		printf("SWEET PAS: assigning Q6 access to mpss memory failed\n");
++		return false;
++	}
++	uint64_t reloc = relocate ? min_addr : SWEET_MPSS_PA;
++	const uint32_t chunk_size = 0x100000u;
++	uint8_t *chunk = kalloc_data(chunk_size, Z_WAITOK);
++	if (chunk == NULL) {
++		return false;
++	}
++	bool ok = false;
++	uint32_t total = 0;
++	uint64_t t0 = ms_now_ms();
++	for (uint32_t i = 0; i < eh.e_phnum; i++) {
++		struct elf32_phdr ph;
++		ms_phdr(i, &ph);
++		if (!ms_phdr_valid(&ph)) {
++			continue;
++		}
++		int64_t off = (int64_t)ph.p_paddr - (int64_t)reloc;
++		if (off < 0 || (uint64_t)off + ph.p_memsz > SWEET_MPSS_SIZE || ph.p_filesz > ph.p_memsz) {
++			printf("SWEET PAS: segment %u paddr %#x memsz %#x filesz %#x outside the carve-out\n", i, ph.p_paddr,
++			    ph.p_memsz, ph.p_filesz);
++			goto done;
++		}
++		uint64_t pa = SWEET_MPSS_PA + (uint64_t)off;
++		uint64_t base = trunc_page_64(pa), len = round_page_64(pa + ph.p_memsz) - base;
++		vm_offset_t va = ml_io_map_unmappable(base, len, VM_WIMG_WCOMB);
++		if (!va) {
++			printf("SWEET PAS: segment %u: mapping %#llx+%#llx failed\n", i, base, len);
++			goto done;
++		}
++		uint8_t *ptr = (uint8_t *)(va + (pa - base));
++		char path[24] = "modem.mdt";
++		bool seg_ok = true;
++		if (ph.p_filesz && ph.p_offset < ms_mdt_len) {
++			if ((uint64_t)ph.p_offset + ph.p_filesz > ms_mdt_len) {
++				seg_ok = false;
++			} else {
++				memcpy(ptr, ms_mdt + ph.p_offset, ph.p_filesz);
++			}
++		} else if (ph.p_filesz) {
++			uint32_t scl = 0, ssize = 0;
++			if (ms_seg_open(i, &scl, &ssize, path) || ssize != ph.p_filesz) {
++				seg_ok = false;
++			}
++			for (uint32_t o = 0; seg_ok && o < ph.p_filesz; o += chunk_size) {
++				uint32_t n = MIN(chunk_size, ph.p_filesz - o);
++				if (fat_read_chain(&ms_fat, scl, o, chunk, n)) {
++					seg_ok = false;
++					break;
++				}
++				memcpy(ptr + o, chunk, n);
++			}
++		}
++		if (seg_ok && ph.p_memsz > ph.p_filesz) {
++			ms_zero_nc(ptr + ph.p_filesz, ph.p_memsz - ph.p_filesz);
++		}
++		__asm__ volatile ("dsb sy" ::: "memory");
++		ml_io_unmap(va, len);
++		if (!seg_ok) {
++			printf("SWEET PAS: failed to load segment %u from %s (missing or truncated)\n", i, path);
++			goto done;
++		}
++		total += ph.p_memsz;
++		printf("SWEET PAS: segment %u %s paddr %#x file %#x mem %#x: total %#x (%llu ms)\n", i,
++		    path, ph.p_paddr, ph.p_filesz, ph.p_memsz, total, ms_now_ms() - t0);
++		sweet_log_sync();
++	}
++	ok = true;
++done:
++	kfree_data(chunk, chunk_size);
 +	return ok;
 +}
 +
@@ -420,7 +518,7 @@ index c9940e1..b0640dc 100644
 +	if (!ms_step(8, "load MPSS segments from modem.mdt / modem.bNN")) {
 +		goto out;
 +	}
-+	if (!ms_mpss_segments()) {
++	if (!ms_pas_segments()) {
 +		goto out;
 +	}
 +

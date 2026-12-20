@@ -7028,3 +7028,8 @@ What it took today (in order): 0058 HID services (Apple IOHIDFamily-1915 user cl
   `sweetgpu=4`, CX+GX power = `sweetgpu=5`) but not booted; both boots need
   explicit approval, 4 before 5. No GPUCC/core/GMU write has been performed
   on hardware yet.
+
+## 2026-12-20: PAS segment loader fix in 2030 patch
+
+- wl_pas() used ms_mpss_segments() (Bergamota 1111) which needs MSS_MPSS_PA/RMB; in PAS mode ms.rmb is NULL and carve-out is SWEET_MPSS_PA. Step 8 crashed/hung.
+- Added ms_pas_segments() using SWEET_MPSS_PA, no RMB. Step 8 updated.
