@@ -1,3 +1,66 @@
+## 2026-12-20: apps fixed (LS csstore), Control Center full layout, WALLPAPER SHOWN (injected poster configuration)
+- Phone on fixed5 image (boot/shim-boot-26-wifi-port-fixed5.img, cmdline = fixed4 + sweetvaudio=1 sweetamp=2
+  sweetdtlog=MobileSafari,SpringBoard). Wi-Fi fixed4 build saved in ci/50634282472/boot/.
+- APPS: Safari aborted with "Safari received a nil container URL from LSApplicationRecord" -> NSInvalidArgumentException
+  (nil file URL). Cause: stale LaunchServices csstore in lsd's container (empty entitlements, missing data
+  containers). Backed up and moved com.apple.LaunchServices-20971545-v2.csstore + SystemDataOnly-...csstore to
+  /private/var/tmp/ls-backup-20261220/, killed lsd; lsd rebuilt csstores. Safari now has a dataContainerURL and
+  entitlements; Safari, Settings, Clock, Calculator, Photos, Messages launch and stay running (revived with
+  /usr/local/bin/runas501 /usr/local/bin/sweetopen <bundleid>). NOTE: not yet checked after a reboot (new csstore
+  lives in /private/var so it should persist).
+- CONTROL CENTER: old ControlsIconState.plist had only Airplane + Hotspot; chronod (chrono.sql) actually has 6
+  controls: com.apple.coretelephony.ToggleAirplaneMode, .ToggleCellularData, com.apple.WiFiKit.PersonalHotspotControl,
+  com.apple.ControlCenter.ControlCenterControlsExtension kinds .appearance (Dark Mode), .silentMode, .flashlight.
+  Built a new ControlsIconState.plist = these 6 controls (elementType=control, controlKind, controlType,
+  dataSourceUniqueIdentifier new UUID, extensionBundleIdentifier, containerBundleIdentifier) + 6 module cells
+  (FlashlightModule, timer, CalculatorModule, CameraModule, airplaymirroring, QRCodeModule from ModuleConfiguration;
+  elementType=module, moduleIdentifier, containerBundleIdentifier). Installed as mobile:mobile
+  /private/var/mobile/Library/ControlCenter/ControlsIconState.plist, pk -9 SpringBoard. Screenshot: Control Center
+  opens (swipe 330 2 -> 330 450) and shows Airplane Mode, Cellular Data, Personal Hotspot, Dark Mode, Silent Mode,
+  Flashlight (modules not visible on first page). Original backed up in /private/var/tmp/cc-backup-20261220/.
+- CC EDIT CRASH FOUND + FIXED (2026-12-20 later): tapping + then "Add a Control" made backboardd crash (SIGABRT,
+  __assert_rtn in QuartzCore push_surface, ogl-context.cpp line 1186 "found != slist->end ()" / line 1173
+  "_current_surface != surf"; crash report backboardd-1969-12-31-172448.00021.ips; QuartzCore in dsc .01 at unslid
+  0x183ed3000, report base 0x1a23c7000 -> shared cache slide 0x1e36a000 on that boot). Cause: the 6 invalid module
+  cells in the layout (FlashlightModule/timer/Calculator/Camera/airplay/QRCode with elementType=module) made the
+  "Add a Control" gallery hit the OGL surface crash. New layout = only the 5 control cells (Airplane Mode,
+  Cellular Data, Personal Hotspot, Dark Mode, Silent Mode; Flashlight control and all module cells removed),
+  installed and saved as /private/var/tmp/cc-backup-20261220/ControlsIconState.5controls.plist. After SpringBoard
+  restart: tap + (46,32), tap Add a Control (187,738) -> gallery "Search Controls" opens (Connectivity: Airplane
+  Mode, Personal Hotspot) and backboardd stays up (same pid). User can add/arrange controls now; only the 6
+  chronod controls exist on this phone (no Flashlight/Timer/Calculator module entries).
+- FPS/lag: phone SweetMetal2 bundle sha256 6a213fbf... = artifacts/metal/sweet-native-metal-ios16/native-legacy
+  (build json source c49411c, Nov 27 driver); libSweetNativeBackend sha 72a358... Latest local driver, not changed.
+  Prior measurements on main branch (26cJ): swipes ~70-80 % frames at 60 fps, skipped ~13-22 %, limited by
+  SpringBoard main-thread work, not GPU; no safe quick FPS toggle found this session.
+- WALLPAPER: dynamic/static descriptors ALL return PBFPosterExtensionDataStoreErrorDomain -2218 on iOS 26.6.2 for
+  every poster extension (9 extensions, even PRHasDynamicDescriptors=true ones) - same iOS 26.4+ gate as Nugget 7.3.1
+  notes ("descriptors do not work on non-iPhone 17 models"). sweetposterset create fails -2218 too. WORKAROUND
+  (Nugget 7.4 "configurations" path) worked: took tendies RollingHills descriptor
+  (github SerStars/nugget-wallpapers wallpapers/custom/RollingHills.tendies) -> copied its descriptors/<UUID> to
+  /private/var/mobile/Library/Application Support/PRBPosterExtensionDataStore/61/Extensions/
+  com.apple.WallpaperKit.CollectionsPoster/configurations/7A1C2E90-4B5D-4F73-9E2A-3C8D5F6A9B10/ with new numeric id
+  48213; added Nugget files/posterboard/configconversion/*.plist (quickActions, renderingConfiguration,
+  titleStyleConfiguration) into versions/0/; rewrote descriptor.identifier="48213", contents.userInfo
+  wallpaperRepresentingIdentifier=48213, Wallpaper.plist identifier=48213; updated the SQLite DB (backup
+  /private/var/tmp/pb-backup-20261220/db-before-config/): poster row (posterId 1, UUID, providerId),
+  posterAttributes SELECTED=1 + PRPosterRoleAttributeTypeUsageMetadata JSON, posterRoleMembership LockScreen
+  sortKey 1, sqlite_sequence poster=1 (single row); killed PosterBoard + SpringBoard. Result: sweetposterset --list
+  shows 1 config and it is SELECTED; lock-screen screenshots show the RollingHills wallpaper (sky/cloud/windmill/
+  grass) with clock and date. Data store folder/DB SQLite details: 61/ dir, 6 tables (poster, posterRoles,
+  posterRoleMembership, posterMetadata, posterAttributes, sqlite_sequence); posterRoles has LockScreen + Ambient.
+- LIQUID GLASS / UI CRASH: found backboardd crash logs (SIGABRT, __assert_rtn in QuartzCore render loop) e.g.
+  1969-12-31 17:09 while PosterBoard had crashed (NSException in PosterBoard 0xbeb00) and SpringBoard restarted
+  (SpringBoard EXC_BREAKPOINT in PaperBoardUI seen earlier). After CC+wallpaper fixes: no new backboardd crash,
+  backboardd pid stable, UI drawn. Preferences crash logs are FRONTBOARD 0x8BADF00D watchdog kills (failure to
+  terminate in 5 s, blocked in CoreBluetooth wait), not a render crash. Root cause of the backboardd QuartzCore
+  assert is not found yet; watch for recurrence.
+- Helper tools installed on phone /usr/local/bin: runas501, pk, pls, appinfo, extinfo, lsdump, prsdump/prstypes/
+  prsrefresh (PRSService method dump), plus existing sweetposterset/sweetshot/sweettouch/sweetopen/sweetlegacywall.
+- NEXT: reboot test (LS csstore + CC plist + PosterBoard config persistence); add more posters the same way (copy
+  another tendies descriptor -> new UUID + id, DB rows); home-screen wallpaper/poster check after unlock; check
+  backboardd QuartzCore assert if the UI crashes again (needs sweetdtlog=backboardd or a spindump).
+
 ## 2026-11-17 20:20 IST: build 36 did NOT stop the flicker -> real cause = copy-mode SwapWait (xnu 2011); CC; wallpaper
 - 26bE again (logs/boot-26bEc.txt, 19:55); sync-commit file removed; build 36 installed (SweetMetal2 df6ee466,
   backend 9a312554; build 35 in research/ios26/metal/build-36/backup-build35). USER: flickers still present.
