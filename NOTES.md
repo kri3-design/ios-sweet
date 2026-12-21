@@ -7396,3 +7396,31 @@ What it took today (in order): 0058 HID services (Apple IOHIDFamily-1915 user cl
   shows the hw scaler did work on SM7150: qseed3 v0x2004 828x1792 -> 1080x2400.
 - Boot log check: old kernel log in last 4 MiB of userdata (OrangeFox tool
   tools/sweet-log-pull.sh). Screenshots via sweetshot return black; rely on SSH.
+- CI 50863998663 failed at Build: 2002-sweet-slow-fence-diag.patch no longer
+  applied to SweetNativeAdrenoClient.cpp because 2001 now creates that file
+  with the 6-slot text. Regenerated 2002's SweetNativeAdrenoClient.cpp diff
+  against the current 2001 file (3 insertions: wptr_kick field, slow fence
+  snapshot block, boot-arg parse); 2004 checked too (applies). New CI run
+  dispatched with RTC + 2002 fix.
+- Home screen: Camera was missing because IconState/DesiredIconState had
+  com.apple.Posters.UnityPosterApp in the Camera slot, and internal poster
+  apps (EmojiPoster, GradientPoster, KaleidoscopePoster, PridePoster,
+  AegirProxyApp, WeatherPosterApp) were visible on pages 2-3. MobileGestalt
+  answers still-camera=0, front-facing-camera=0, camera-flash=0,
+  accelerometer=0, gyroscope=0, cellular-data=0 (magnetometer=1, arkit=1,
+  video-camera=1, telephony=1, gps=1, microphone=1, wifi=1, bluetooth-le=1)
+  with and without the MG cache -> Camera (SBAppTags still-camera) was hidden
+  when the default layout was built. Edited IconState + DesiredIconState:
+  Camera after Photos on page 1, removed poster apps, dropped page 3;
+  backups in /private/var/tmp/icons-backup-20261221/. After pk -9 SpringBoard
+  (new pid) SpringBoard kept the new layout (IconState rewritten 3786 bytes).
+  Utilities folder (Voice Memos, Compass, Measure, Magnifier, Calculator,
+  Shortcuts, Passwords) already existed on page 2.
+- New helper /usr/local/bin/mgquery (source /tmp/phone-diag/helper/mgquery.m)
+  prints MGGetBoolAnswer/MGCopyAnswer for keys; ProductType aborts for an
+  unsigned binary (restricted key), HWModel returns nil.
+- SBRendererService-1969-12-31-160558.000.ips: SIGABRT on queue NUDevice.GPU,
+  NeutrinoCore _NUAssertFailHandler (CoreImage GPU device failed); happened
+  once at 11:09 UTC before the 6-slot kernel. Watch after the new kernel.
+  SiriAUSP/MacinTalkAUSP/MauiAUSP/KonaSynthesizer (PlugInKit voice
+  extensions) abort on launch (NSException in PlugInKit), not user-facing.

@@ -1,16 +1,15 @@
 diff --git a/iokit/Kernel/arm/SweetNativeAdrenoClient.cpp b/iokit/Kernel/arm/SweetNativeAdrenoClient.cpp
-index dfe734d..3ed17f3 100644
 --- a/iokit/Kernel/arm/SweetNativeAdrenoClient.cpp
 +++ b/iokit/Kernel/arm/SweetNativeAdrenoClient.cpp
-@@ -43,6 +43,7 @@ struct Backend {
+@@ -43,6 +43,7 @@
   bool present_locked=false;   // sweetpresentlock=1: present holds the lock across drain and copy
   bool present_swap_fence=false;   // sweetpresentfence=1: wait for the SwapEnd-time fence
   bool wait_unlocked=true;   // sweetwaitlock=1: WaitFence spins with the lock held, as before 0144
 + bool wptr_kick=false;   // sweetwptrkick=1 (2002): rewrite CP_RB_WPTR every 20 ms while a fence is slow
-  /* Slot 0 is backboardd's original window. Extra slots are separate 256 MiB
-   * windows of the same 2 GiB arena above it, each with its own queue range,
-   * so one client's IOVAs can never collide with another's. */
-@@ -486,6 +487,40 @@ IOReturn AGXDeviceUserClient::externalMethod(uint32_t selector,IOExternalMethodA
+  /* Slot 0 is backboardd's original window. Extra slots are separate windows
+   * of the same 2 GiB arena above it (slots 1-2: 256 MiB, 3-6: 128 MiB), each
+   * with its own queue range, so one client's IOVAs can never collide with
+@@ -506,6 +507,40 @@
    }
   }
  
@@ -51,7 +50,7 @@ index dfe734d..3ed17f3 100644
   bool pending_poll=false;
   if(selector==NativeAdrenoMethodWaitFence && result==kIOReturnTimeout) {
    NativeAdrenoAbiWaitFence request{};memcpy(&request,args->structureInput,sizeof request);
-@@ -617,6 +652,10 @@ extern "C" int sweet_native_adreno_publish(NativeAdrenoVm *vm,NativeAdrenoSubmit
+@@ -637,6 +672,10 @@
   backend.pipeline=pipeline!=0;
   int wait_locked=0;PE_parse_boot_argn("sweetwaitlock",&wait_locked,sizeof(wait_locked));
   backend.wait_unlocked=wait_locked==0;
