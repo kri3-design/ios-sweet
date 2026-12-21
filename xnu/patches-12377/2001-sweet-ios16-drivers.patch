@@ -20989,7 +20989,7 @@ new file mode 100644
 index 0000000..dfe734d
 --- /dev/null
 +++ b/iokit/Kernel/arm/SweetNativeAdrenoClient.cpp
-@@ -0,0 +1,649 @@
+@@ -0,0 +1,670 @@
 +/* SPDX-License-Identifier: MIT
 + * IOKit transport for the real NativeAdreno ABI. One compositor connection,
 + * one resource gate, synchronous quiescence before VM edits/cache publication.
@@ -21035,20 +21035,40 @@ index 0000000..dfe734d
 + bool present_locked=false;   // sweetpresentlock=1: present holds the lock across drain and copy
 + bool present_swap_fence=false;   // sweetpresentfence=1: wait for the SwapEnd-time fence
 + bool wait_unlocked=true;   // sweetwaitlock=1: WaitFence spins with the lock held, as before 0144
-+ /* Slot 0 is backboardd's original window. Extra slots are separate 256 MiB
-+  * windows of the same 2 GiB arena above it, each with its own queue range,
-+  * so one client's IOVAs can never collide with another's. */
-+ bool slot_open[4]={false,false,false,false};
-+ unsigned extra_slots=3;
++ /* Slot 0 is backboardd's original window. Extra slots are separate windows
++  * of the same 2 GiB arena above it (slots 1-2: 256 MiB, 3-6: 128 MiB), each
++  * with its own queue range, so one client's IOVAs can never collide with
++  * another's. There are 6 extra slots (ExtraMaxSlots). */
++ bool slot_open[7]={false,false,false,false,false,false,false};
++ unsigned extra_slots=6;
 +} backend;
 +/* 0x70000000.. holds the kernel's CP firmware/ring/fence (A618_CP_IOVA): the
 + * 0129 windows overlapped it and every extra BoMap was refused as Busy. */
-+enum : uint64_t {ExtraWindowStart=0x80000000,ExtraWindowBytes=0x10000000};
++ enum : uint64_t {ExtraWindowStart=0x80000000,ExtraWindowBytes=0x10000000,
++                  ExtraSmallWindowStart=0xA0000000,ExtraSmallWindowBytes=0x08000000,
++                  ExtraMaxSlots=6};
++/* Extra GPU VA windows in the arena [0x40000000,0xC0000000). Slots 1-2 keep
++ * the original 256 MiB (large 3D poster extensions); slots 3-6 use 128 MiB. */
++static inline uint64_t extra_window_start(unsigned slot)
++{
++ return slot<=2?ExtraWindowStart+(uint64_t)(slot-1)*ExtraWindowBytes
++               :ExtraSmallWindowStart+(uint64_t)(slot-3)*ExtraSmallWindowBytes;
++}
++static inline uint64_t extra_window_bytes(unsigned slot)
++{
++ return slot<=2?ExtraWindowBytes:ExtraSmallWindowBytes;
++}
 +/* Processes that receive a Metal device besides backboardd. AegirPoster (the
-+ * configured iOS 16 wallpaper) aborts without one; sweetm2extra=0 disables. */
++ * configured iOS 16 wallpaper) aborts without one; the gallery renderer
++ * (PosterBoard) and the poster extensions also need one to draw previews;
++ * sweetm2extra=0 disables. */
 +bool extra_client(const char *name)
 +{
-+ static const char *const names[]={"AegirPoster","PosterBoard","CollectionsPoster"};
++ static const char *const names[]={"AegirPoster","PosterBoard","CollectionsPoster","MercuryPoster",
++  "MercuryPosterExtension","EmojiPosterExtension","GradientPosterExtension","PridePosterExtension",
++  "KaleidoscopePoster","UnityPoster","Unity2025Poster","ExtragalacticPoster","RhizomePoster","WeatherPoster",
++  "PhotosPosterProvider","ClockPosterExtension","LegacyPoster","DynamicBackgroundPosterExtension",
++  "GradientBackgroundPosterExtension","AvatarPosterExtension","AmbientPhotoFramePosterProvider"};
 + for(const char *n:names)if(!strcmp(name,n))return true;
 + return false;
 +}
@@ -21255,8 +21275,8 @@ index 0000000..dfe734d
 + if(!IOUserClient::initWithTask(task,securityID,type,properties))return false;
 + task_=task;slot_=slot;info_=backend.info;
 + if(slot) {
-+  info_.va_start=ExtraWindowStart+(uint64_t)(slot-1)*ExtraWindowBytes;
-+  info_.va_size=ExtraWindowBytes;
++  info_.va_start=extra_window_start(slot);
++  info_.va_size=extra_window_bytes(slot);
 +  if(info_.va_start<backend.info.va_start+backend.info.va_size)return false;
 + }
 + core_=new NativeAdrenoUserClient;
@@ -21299,8 +21319,8 @@ index 0000000..dfe734d
 + if(compositor)backend.opened=true;
 + backend.slot_open[slot]=true;*handler=client;
 + IOLog("SWEET RENDER: %s client connected ABI=%u slot=%u window=%#llx+%#llx\n",name,NativeAdrenoAbiVersion,
-+   slot,slot?ExtraWindowStart+(uint64_t)(slot-1)*ExtraWindowBytes:backend.info.va_start,
-+   slot?(uint64_t)ExtraWindowBytes:backend.info.va_size);
++   slot,slot?extra_window_start(slot):backend.info.va_start,
++   slot?extra_window_bytes(slot):backend.info.va_size);
 + IOLockUnlock(backend.lock);return kIOReturnSuccess;
 +}
 +IOReturn AGXDeviceUserClient::clientMemoryForType(UInt32 type,IOOptionBits *options,IOMemoryDescriptor **memory)
@@ -21593,8 +21613,8 @@ index 0000000..dfe734d
 + } else IOLog("SWEET GLES: native A618 transport published; Metal discovery disabled for GLES boot\n");
 + provider->setProperty("model","Adreno 618");
 + provider->setProperty("NativeAdrenoABI",NativeAdrenoAbiVersion,32);
-+ int extra=3;PE_parse_boot_argn("sweetm2extra",&extra,sizeof(extra));
-+ backend.extra_slots=extra<0?0u:(extra>3?3u:(unsigned)extra);
++ int extra=ExtraMaxSlots;PE_parse_boot_argn("sweetm2extra",&extra,sizeof(extra));
++ backend.extra_slots=extra<0?0u:(extra>ExtraMaxSlots?(unsigned)ExtraMaxSlots:(unsigned)extra);
 + int import_sync=0;PE_parse_boot_argn("sweetimportsync",&import_sync,sizeof(import_sync));
 + native_adreno_import_sync=import_sync!=0;
 + uint32_t below_kib=2048;PE_parse_boot_argn("sweetimportmin",&below_kib,sizeof(below_kib));

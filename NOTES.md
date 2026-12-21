@@ -1,3 +1,12 @@
+## 2026-12-21: METAL SLOTS FOR WALLPAPER GALLERY (gallery previews + Marble)
+- Tested the Metal patch (b6a3290, extra_client = AegirPoster, PosterBoard, CollectionsPoster) on the phone (boot/shim-boot-26-wifi-port-metal.img). PosterBoard and CollectionsPoster now create Metal caches (Library/Caches/<bundle>/com.apple.metalfe). BUT when the gallery opens, PosterBoard logs "SWEET RENDER: PosterBoard refused: no free extra Metal slot" and then crashes: NSInvalidArgumentException -[__NSPlaceholderDictionary initWithObjects:forKeys:count:]: attempt to insert nil object from objects[1] (pid crash reports 16:18-16:19). All 3 extra slots were taken (the GPU backend was NOT lost: backboardd SweetNativeMetal submits still work).
+- User sees the Add New Wallpaper gallery with section titles (Pride etc.) but NO wallpaper preview pictures (the 4 hero items are the only ones PosterBoard renders before the crash).
+- FIX (kernel 2001 patch): extra GPU VA slots raised from 3 to 6 (slots 1-2 keep 256 MiB at 0x80000000/0x90000000; slots 3-6 use 128 MiB at 0xA0000000,0xA8000000,0xB0000000,0xB8000000; arena ends 0xC0000000). Default sweetm2extra=6, clamp 6, slot_open[7]. extra_client() now also allows MercuryPoster, MercuryPosterExtension, EmojiPosterExtension, GradientPosterExtension, PridePosterExtension, KaleidoscopePoster, UnityPoster, Unity2025Poster, ExtragalacticPoster, RhizomePoster, WeatherPoster, PhotosPosterProvider, ClockPosterExtension, LegacyPoster, DynamicBackgroundPosterExtension, GradientBackgroundPosterExtension, AvatarPosterExtension, AmbientPhotoFramePosterProvider.
+- Gallery data is OK: GalleryCache/5769.057450.plist has 8 sections (hero 4 = Emoji/Color/Astronomy/Weather; Weather 3, Astronomy 3, Emoji 3, Kaleidoscope 3, Unity 9, Pride 3, Color 3); PRSService fetchGallery returns them; fetchPosterDescriptorsForExtension(CollectionsPoster) returns 5 descriptors 49201-49205. NO Collections/Marble section in the gallery config yet.
+- PosterBoard at boot logs "DownloadablePosterManager: Checking auto-removable apps from 7 installed downloadable poster apps" then "Offloading container app" for com.apple.PridePoster, com.apple.Posters.KaleidoscopePosterApp, com.apple.NanoUniverse.AegirProxyApp, com.apple.GradientPoster, com.apple.Posters.UnityPosterApp, com.apple.EmojiPoster, com.apple.Posters.WeatherPosterApp (their appexes are in /Applications/<App>.app/Extensions; LS records exist with dataContainerURL=nil). Possibly related to missing previews.
+- Screenshots: sweetshot reads the kernel scan copy and returns all black on the metal/diag boots while the lock screen IS visible (user confirmed); do not trust sweetshot black = screen off.
+- Marker: xnu26 CI dispatched after this commit.
+
 ## 2026-12-20: apps fixed (LS csstore), Control Center full layout, WALLPAPER SHOWN (injected poster configuration)
 - Phone on fixed5 image (boot/shim-boot-26-wifi-port-fixed5.img, cmdline = fixed4 + sweetvaudio=1 sweetamp=2
   sweetdtlog=MobileSafari,SpringBoard). Wi-Fi fixed4 build saved in ci/50634282472/boot/.
@@ -70,9 +79,9 @@
   (sweet_fb swaps_s=23.87, mode=copy) and SpringBoard alive; no crash report. Cause not found. So after any reboot,
   if the screen is black, kill backboardd. CC gallery + app launch not re-tested after this boot (phone locked;
   CC swipe from lock screen did nothing, lock key works).
-- NEXT: add more posters the same way (copy another tendies descriptor -> new UUID + id, DB rows); home-screen
-  wallpaper/poster check after unlock; check backboardd QuartzCore assert if the UI crashes again; investigate the
-  black-screen-after-boot (kill backboardd workaround).
+- NEXT: add more posters the same way (copy another tendies descriptor -> new UUID + id, DB rows); home-screen wallpaper/poster check after unlock; check backboardd QuartzCore assert if the UI crashes again; investigate the black-screen-after-boot (kill backboardd workaround).
+- WALLPAPER BUG: Dynamic descriptors return -2218 on iPhone12,1 model (sweet/sweetdtlog diagnostic). Device-model gate "descriptors do not work on non-iPhone 17 models" blocks all dynamic extensions. Static config workaround (RollingHills pattern) works for 1 extension via Nugget configconversion plists + DB SQLite update. Dynamic fix pending kernel rebuild (extra_client() allow-list) or deeper mobilegestalt ProductType change that doesn't break boot (tried iPhone18,1 → broke boot).
+- METAL PATCH (2026-12-20): Added "PosterBoard" and "CollectionsPoster" to extra_client() allowed list in 2001-sweet-ios16-drivers.patch. This grants a Metal device to PosterBoard and CollectionsPoster processes, enabling CoreAnimation (ParameterizedCA) Marble wallpapers to render (previously black). Committed as b6a3290, pushed to wifi-port, dispatched xnu26.yml. CI takes ~40-50 min. After CI completes: build new boot image, flash phone, test wallpaper gallery and clock animation.
 
 ## 2026-11-17 20:20 IST: build 36 did NOT stop the flicker -> real cause = copy-mode SwapWait (xnu 2011); CC; wallpaper
 - 26bE again (logs/boot-26bEc.txt, 19:55); sync-commit file removed; build 36 installed (SweetMetal2 df6ee466,
@@ -7105,22 +7114,250 @@ What it took today (in order): 0058 HID services (Apple IOHIDFamily-1915 user cl
   explicit approval, 4 before 5. No GPUCC/core/GMU write has been performed
   on hardware yet.
 
-## 2026-12-20: PAS segment loader fix in 2030 patch
+## 2026-12-11: TOUCH FIXED after OrangeFox wake (kernel 0069, iOS 16.7.16 HBOOT this entry)
+- State before fix: kernel 0069 reached the lock screen but touch dead
+  (warm fastboot boots only). Same failure as 2026-11-10 (NOTES ~995-1017):
+  GT9896 stuck in boot ROM after a warm boot; SweetTouch does not power/reset
+  the chip itself (only RPMh L11C vote + reset pulse in 0062), so it inherits
+  a dead chip across warm fastboot boots.
+- `fastboot reboot recovery` returned the phone to fastboot (no OrangeFox,
+  no adb): recovery-partition boot did not complete here. `fastboot boot
+  recovery/ofox/recovery.img` also failed: "Failed to load/authenticate boot
+  image: Load Error" (source image is header_version=1, ramdisk 31,838,013 B,
+  padded to 134,217,728 B; SHA-256
+  91b1b7bc78d5b7499aff608f6a98f9e9a7f44021595648216abdabcf3dd25666).
+- Fix WORKED (observed): repacked the OrangeFox kernel+ramdisk into a
+  header_version=2 boot image (extracted from recovery.img; DTB = the one
+  from shim-boot-gpu.img unpack, 3,276,863 B, SHA-256
+  6ca51a83c9bb0a40cf94db5992b68ac274950a2ebf29e852476c29acea30d424), built in
+  the Lima VM with mkbootimg (base 0, kernel_offset 0x8000, ramdisk_offset
+  0x1000000, tags_offset 0x100, pagesize 4096) -> `~/sweet-work/recovery/ofox-boot.img`
+  (52,797,440 B, SHA-256
+  16e64ca13bb3cf766338981e5bdaaf7e18d4cf26e184a0ca980279d75f3e7d82;
+  kernel SHA-256 b9b870e3a6ed3d55..., ramdisk 008f5e95f14b38c5..., verified
+  byte-identical on unpack). `fastboot boot` of it: Booting OKAY; OrangeFox
+  up, USER confirmed touch works there. Then `adb reboot bootloader` (adb
+  showed af56898d recovery), `fastboot boot shim-boot-0069.img`, waited
+  ~100 s (>45 s probe) -> USER: touch works on the iOS lock screen ("vaaa").
+  No power-off was needed, matching the 2026-11-10 resolution.
+- Reuse this whenever touch is dead: `fastboot boot
+  ~/sweet-work/recovery/ofox-boot.img`, confirm touch in OrangeFox, `adb
+  reboot bootloader` (or UI Reboot > Bootloader), `fastboot boot
+  shim-boot-0069.img`, wait 2 min, test. Temporary boots only; recovery
+  partition untouched (per AGENTS.md).
+- Still TODO (kernel, unchanged): proper power-on in sweet_touch (vdd-gpio 90
+  high, reset-gpio 8 low->high pulse, wait for fw) + retry probe on a zero
+  info page, so the OrangeFox wake step becomes unnecessary.
+- Unchanged blockers: newer kernels (GPU image) hang at the spinner
+  (lsd `_seedDatabase` deadlock seen with the process sampler); GPU/Metal
+  verification still pending. Phone left running iOS (0069) with touch OK;
+  userdata image `ios16-root.simg` unchanged (flash source). Backup of the
+  working boot set: `~/sweet-work/backup/working-lockscreen-20261211/`
+  (now also containing ofox-boot.img).
 
-- wl_pas() used ms_mpss_segments() (Bergamota 1111) which needs MSS_MPSS_PA/RMB; in PAS mode ms.rmb is NULL and carve-out is SWEET_MPSS_PA. Step 8 crashed/hung.
-- Added ms_pas_segments() using SWEET_MPSS_PA, no RMB. Step 8 updated.
-- CI run 50622909525 failed: ms_pas_segments() was placed before the ms_mdt/ms_fat/ms_zero_nc helper definitions. Added forward declarations for them in the helper block at the top.
-- CI run 50628280143 built, booted on phone. Step 8 now loads all segments (`SWEET PAS: segment 2..30`, total 0x7ce9975); step 10 `PAS_AUTH_AND_RESET` failed with status=-3145796 (0xffcfffbc).
-- SM7150 downstream/mainline PAS does not hyp-assign the MPSS carve-out (`qcom,mem-protect-id` is absent; TZ grants Q6 access during auth). Removed the PAS hyp-assign steps 7/9 and the xfer calls in ms_pas_segments.
-- CI run 50634282472 (commit d1f48b2) built. Image boot/shim-boot-26-wifi-port-fixed4.img booted 2026-12-20; log logs/ios26/wifi-port-fixed4.log.
-  Step 10 `PAS_AUTH_AND_RESET` cmd 5 now returns status=0. `SWEET MSS: MPSS READY` and `SWEET PAS: MPSS READY` seen. WLFW up at 0:0x5f.
-  en0 published as Wi-Fi interface, scan completed and found 12 BSS (e.g. FASTWEB-L4F966, WINDTRE-96A4A8). Wi-Fi radio works.
+## 2026-12-11 (later): lsd seed deadlock DECODED — 1-insn bypass identified (read-only RE, VM)
+- Subagent RE of CoreServices/libdispatch in the iOS 16.7.16 shared cache
+  (FACT unless marked): stub-GOT on-disk entries decode as low-36-bit unslid
+  VA (`raw & (2^36-1)`); bits 36-43 are chained metadata (0x20 DATA_CONST /
+  0x40 RW), hi32 0x201/0x401 — NOT address bits. Resolved: stub 0x181d26db0 ->
+  _dispatch_queue_create; 0x181d26d2c -> _dispatch_barrier_sync; 0x181d26e64 ->
+  _dispatch_sync; 0x18dba5a0c -> _dispatch_sync_f.
+- _LSPreferences ctor (0x181cd66b8) creates a PRIVATE serial queue via
+  dispatch_queue_create (label com.apple.launchservices.prefs-%p); NO
+  dispatch_set_target_queue anywhere (census of 616 CoreServices stubs).
+  NOT a main-queue self-deadlock. Secure ctx -> dispatch_sync(prefsQueue) at
+  0x181cd6f8c; insecure -> dispatch_barrier_sync at 0x181cd7000.
+  INFERENCE (unverified): on the newer kernel the prefs-queue worker never
+  runs (workq delivery), so dispatch_sync waits forever.
+- Gating: lsd main (in CoreServices _LSServerMain, big fn 0x181cec36c) ALWAYS
+  runs barrier_sync(accessQueue, __seedDatabase_block_invoke 0x181ced2cc)
+  before the first-boot semaphore check (sem_open "com.apple.lsd.firstboot").
+  Seed block: createAndSeedLocalDatabase (@0x181c8df3c) ->
+  _LSDatabaseCreateFromPersistentStore(mode 7) -> _LSDatabaseClean
+  (@0x181c8802c) UNCONDITIONALLY calls LSHandlerPref::CopyHandlers ->
+  _LSWithSecurePreferences -> dispatch_sync(prefsQueue) — and this happens
+  BEFORE the isSeeded/isSeedingComplete checks. So transplanting a seeded
+  csstore ALONE does not help; the Clean call must be bypassed.
+- RECOMMENDED BYPASS (1 instruction): in dyld_shared_cache_arm64.01 at file
+  offset 0x1c2c02c (VA 0x181c8802c, _LSDatabaseClean entry): a9ba6ffc ->
+  d65f03c0 (ret). Return value ignored at all call sites. Surgical variant
+  (keep other Clean steps): offset 0x1c2c578, 94012cf8 aa0003f3 ->
+  aa1f03f3 aa1f03f3 (mov x19,xzr x2, skips only CopyHandlers). Last resort:
+  inline the _dispatch_sync/_dispatch_barrier_sync stubs (offsets 0x1ccae64 /
+  0x1ccad2c). Best odds: patch + transplant csstore captured from a good
+  0069 boot (/private/var/db/lsd/*.csstore + securepreferences plist); patch
+  alone lets a fresh DB seed via the existing async steps.
+- Plan agreed with USER: Wi-Fi + Bluetooth FIRST, GPU after. Next: clone
+  ios16-root.simg in the VM, patch .01 at 0x1c2c02c, repack a no-GPU
+  variant of shim-boot-gpu.img (same kernel: flame_wlan + SWEET BT verified
+  in payload; drop sweetgpu=9), flash userdata (confirm with user), boot ->
+  lock screen? Then install wland/BlueTool (CI runs 48846263619 /
+  48846269943 dispatched 2026-12-11) + launchd jobs (prepare scripts), test
+  toggles. Rootfs is unsealed (0029) + CS-signed marking (0036), so a
+  patched cache should load.
 
-## 2026-12-20: working Wi-Fi build saved; audio/wallpaper/Safari problems
+## 2026-12-11 (evening): patch APPLIED to a clone image + no-GPU boot image built; flash pending USER fastboot
+- Clone: `cp -c ios16-root.simg ios16-root-wifi.simg` on the Mac (hash
+  0270daca... until patched). In the VM: simg2img -> ios16-root-wifi.img;
+  Linux hfsplus mounts journaled volumes RO ("write access to a journaled
+  filesystem is not supported, use the force option") -> mount `-o
+  rw,force` after fsck.hfsplus replay. Patched
+  /System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64.01 at
+  0x1c2c02c: a9ba6ffc -> d65f03c0 (verified readback; cmp -l vs the RO
+  original shows EXACTLY those 4 bytes different; cache SHA-256
+  5c976003... -> db4821e0...; fsck.hfsplus after patch: volume OK).
+- img2simg -> `~/sweet-work/ios16-root-wifi.simg` (12G, SHA-256
+  8a96ba5f33cc8a784424c2a13f97ee30fbc2a4bebe5b5d1da03a08cea757c6c7);
+  integrity verified with build-wifi/simgverify.py: logical-content
+  SHA-256 922ceaa8241382ddee90060206bc6dd57eb9715e2361b93c492701b0ea3cfb68
+  == raw image, 4194304 blocks covered, 28001 chunks. (Sparse header note:
+  file_hdr_sz/chunk_hdr_sz are u16; header 28 B.)
+- Boot image: `~/sweet-work/shim-boot-wifi.img` (SHA-256
+  1b0415254c9a1f451f5e32a3fc174771accd3f872104e961296fd6b0bb53cea6) =
+  shim-boot-gpu kernel stub + DTB (hashes verified on unpack) + payload
+  with the SAME cmdline minus sweetgpu (payload-cmdline.py --edit
+  sweetgpu=-; sweetpmem=1, sweetsmmuwlan=1, sweetbt*=1 retained), packed
+  header_version=2 via mkbootimg. GPU stays OFF for this stage.
+- CI userspace: sweet-wifi-0239 run 48846263619 + sweet-bt run 48846269943
+  still queued at last check (macos runners).
+- NEXT (needs USER): phone -> fastboot; `fastboot flash userdata
+  ios16-root-wifi.simg`; `fastboot boot shim-boot-wifi.img`; wait ~2 min ->
+  lock screen? If spinner persists, next sync point decides escalation
+  (surgical Clean variant at 0x1c2c578, csstore transplant from a 0069
+  boot, or global stub inlining — see previous section). Original
+  ios16-root.simg + backup/working-touch-20261211 untouched.
 
-- Saved the working Wi-Fi build (fixed4, CI 50634282472): image, payload, kernel and boot log in ios-sweet/ci/50634282472/boot/.
-- Audio: current boot had no audio device because the cmdline had no `sweetvaudio=1 sweetamp=2` and `/System/Library/Audio/Plug-Ins/HAL/SweetAudio.driver` was missing (SWEET AUDIOHAL: VirtualAudio in HAL 0, HAL.disabled 1, SweetAudio.driver 0).
-  Built SweetAudio.driver locally with Xcode (iphoneos SDK) from userspace/audio and installed it on the phone. Booted fixed5 = fixed4 kernel + `sweetvaudio=1 sweetamp=2 sweetdtlog=MobileSafari,SpringBoard` (boot/shim-boot-26-wifi-port-fixed5.img, logs/ios26/wifi-port-fixed5.log).
-  Observed: SWEET AUDIOHAL moved VirtualAudio.plugin into HAL; /dev/sweet-audio, /dev/sweet-pcm, /dev/sweet-amp exist; audiomxd runs. Speaker sound not verified; the ADSP PCM sender (wland userspace daemon) and /var/local/fw are not present on this iOS 26 root, so /dev/sweet-audio frames still have no reader. build-port-image.py default cmdline now includes sweetvaudio=1 sweetamp=2.
-- Wallpaper: PosterBoard has 0 poster configurations; CollectionsPoster, LegacyPoster and GradientPoster descriptors all fail -2218; LaunchServices csstore contains the providers already. /tmp/sweetrun.sh tries CollectionsPoster 5010 20x and fails; PosterBoard itself aborts with an uncaught ObjC exception (EXC_CRASH SIGABRT). Next: back up LaunchServices csstore and let lsd re-seed (per Nov 17 notes), or inspect PosterBoard exception reason.
-- Apps (Safari, Settings, etc.): 594 CRASH lines in fixed5 log; many daemons/apps abort with uncaught ObjC exceptions (SiriAUSP, MacinTalkAUSP, MobileSafari, PosterBoard, webbookmarksd, MessagesBlastDoorService). MobileSafari crash stack: __cxa_throw from Foundation -> MobileSafariUI on launch. Preferences hangs in CoreBluetooth (5 s) and is killed by the watchdog; boot log says `SWEET BT: sweetbt=1 needs sweetwlan=2 (the BT stage): ignored` so Bluetooth is not started. `sweetdtlog=MobileSafari,SpringBoard` was enabled, but launching Safari from root SSH failed (needs mobile-domain launch, e.g. via SweetRun); exception reason still not captured.
+## 2026-12-11 (night): RET patch alone NOT enough — still Apple logo; next = patch + csstore transplant
+- USER fastbooted; `fastboot flash userdata ios16-root-wifi.simg` OK
+  (16/16 chunks, 316.9 s; benign "fetch super unknown command" warning);
+  `fastboot boot shim-boot-wifi.img` OK; after ~110 s+ USER: "la mela"
+  (Apple logo, no lock screen). Kernel up (no return to fastboot).
+- Interpretation (inference, consistent with RE): Clean now returns, but on
+  a pristine DB createAndSeedLocalDatabase takes the seeding path and
+  dispatch_async(IOQueue, seedSteps) never completes on the new kernel;
+  downstream barrier/group waits keep lsd/SpringBoard parked. The report's
+  "best odds" combo is therefore required: patch + transplant a SEEDED
+  csstore (+ securepreferences plist) so isSeeded && isSeedingComplete
+  short-circuits before any async seed step.
+- The flashed image overwrote the phone's runtime-seeded DB from the 0069
+  boots, so regenerate it: boot shim-boot-0069.img on the patched image
+  (0069 seeds fine; patch is harmless there), wait for lock screen, then
+  OrangeFox (ofox-boot.img) + adb: try `mount -o ro -t hfsplus
+  /dev/block/by-name/userdata`, pull /private/var/db/lsd/*.csstore +
+  securepreferences plist. Then inject into the VM ios16-root-wifi.img
+  (rw,force mount; dir owner mobile/501), img2simg, integrity-verify,
+  reflash, boot shim-boot-wifi.img.
+- CI: sweet-wifi-0239 (48846263619) and sweet-bt (48846269943) both FAILED
+  after ~15 min queued (runner capacity/timeout suspected; check logs,
+  relaunch later). Not blocking the boot test.
+
+## 2026-12-11 (late): seeded-DB boot STILL logo — sampler shows lsd in runloop, XPC unanswered; surgical patch built
+- Sequence on the RET-patched image: 0069 boot reached lock screen (USER:
+  opening an app crashed -> spinner -> back to lock screen); OrangeFox has
+  NO hfsplus (mount "No such device", no module) so no csstore extraction
+  there. Booted shim-boot-wifi.img on the DB seeded by that 0069 boot:
+  USER still "la mela" after 110 s+.
+- Sampler (shim-boot-wifismp.img = wifi payload + sweetsample=
+  SpringBoard,lsd,backboardd first=90 ms=4000 count=3 dump=1; log pulled via
+  OrangeFox sweet-log-pull -> logs/wifismp1.txt, symbolicated with
+  build-wifi/symsample.py). All 3 samples identical:
+  lsd t0: CFRunLoop mach_msg wait under _runServerMainRunLoop (Clean RET
+  patch let main reach the runloop; NO lsd worker threads sampled).
+  SpringBoard t1: _LSCopyServerStore -> NSXPC synchronous reply wait
+  (dispatch_mach_send_and_wait_for_reply). SpringBoard t0: stuck in
+  _LSContextInitCommon under CCSModuleRepository init. backboardd healthy.
+  INFERENCE: lsd serves nothing because seeding never completes on the new
+  kernel (IOQueue async seed steps / seeding group never finish; the
+  dispatch_sync hang was only the first symptom of broken workq delivery
+  for lsd's queues), and plausibly the RET also skipped Clean's
+  SetHeaderFlag seeding-complete updates during the 0069 seeding, so the
+  DB on device may not read as seeded+complete either.
+- Surgical variant BUILT (in the VM wifi raw image): restored
+  _LSDatabaseClean prologue (d65f03c0 -> a9ba6ffc @0x1c2c02c) and patched
+  only the CopyHandlers call site @0x1c2c578: 94012cf8 aa0003f3 ->
+  aa1f03f3 aa1f03f3 (mov x19,xzr x2). cmp vs original cache: exactly 5
+  bytes differ (the two insns); cache SHA-256 1acf52fa...; fsck OK.
+  img2simg -> ~/sweet-work/ios16-root-surg.simg (SHA-256
+  a803e2ef43d95a7a813db08f90f49fead898efb6efcc11e1fa1e787f78568f7d),
+  integrity verified (logical SHA-256 2b109da4696729ef6650a8801ff017c164b3a5787ccec3ede2114ac751b2a0f2).
+- NEXT: flash surg image; boot 0069 (Clean now runs incl. SetHeaderFlag
+  complete, only CopyHandlers skipped) -> lock screen + USER tries opening
+  an app (crash? = handler-prefs effect); then boot shim-boot-wifi.img ->
+  lock screen? If still logo: perfect-seed route (seed on UNPATCHED image
+  under 0069, dd-pull userdata tail... actually full first-16GiB via
+  OrangeFox adb, patch cache surg in VM, reflash) or global sync-stub
+  inlining as last resort.
+
+## 2026-12-11 (late 2): surgical patch BREAKS 0069 (logo) — restore RET baseline; sample early on RET+new kernel
+- Flashed ios16-root-surg.simg OK; boot shim-boot-0069.img: USER "la mela"
+  (stuck logo, never lock screen) — worse than RET (lock screen reached).
+  GUESS: mov x19,xzr leaves handlers=NULL and _LSDatabaseClean's apply step
+  dereferences it -> lsd dies/loops during seeding on 0069 too. Do NOT use
+  the surgical variant as-is.
+- Sampler detail from wifismp1.txt: lsd has t0 (main, CFRunLoop mach_msg
+  wait under _runServerMainRunLoop) and t1 (tid 1229, pc/lr/sp all 0,
+  parked in kernel wait with wev set — unwinding unavailable). No lsd
+  userspace error lines in console. SpringBoard t1 waits XPC reply in
+  _LSCopyServerStore; t0 in _LSContextInitCommon (CCSModuleRepository
+  init). Refined inference: lsd main reaches runloop but XPC never answered
+  — async seed steps on IOQueue / XPC handler dispatch likely never run
+  (workqueue wakeup delivery on the new kernel), consistent with the single
+  parked worker.
+- NEXT: reflash RET image (ios16-root-wifi.simg) to restore the known
+  lockscreen-on-0069 baseline; then early sampler boot (shim-boot-
+  wifiearly.img: sweetsamplefirst=10 ms=3000 count=10) on RET+new kernel to
+  catch the seeding transient (does the IOQueue block ever start?).
+
+## 2026-12-11 (late 3): early sampler — TWO dispatch_sync deadlocks in lsd seeding; trying global sync-stub inlining
+- RET image reflashed; shim-boot-wifiearly.img (first=10 ms=3000 count=10)
+  boot, log -> logs/wifiearly1.txt (10 samples/proc), symbolicated
+  (build-wifi/symsample.py). Timeline on a PRISTINE DB:
+  sample1 (~10 s): lsd main in CSStore String::Create/HashMap::Create
+  (DB creation progressing).
+  samples 2-10 (identical): lsd t0 (main, under dispatch_once in server
+  main) in +[_LSInstallProgressService beginListening] block ->
+  performJournalRecovery -> __dispatch_sync_f_slow ->
+  ___DISPATCH_WAIT_FOR_QUEUE__ (event_loop_wait_for_ownership).
+  lsd t1 (the ONLY worker): __LSServer_LSEnumerateAndRegisterAllBundles
+  block IS running (scanAppsDirectory -> scanExecutableBundle ->
+  registerItems:) then ALSO blocks in __dispatch_sync_f_slow (thread_event
+  wait). So the async seed steps run, but both threads then park in
+  dispatch_sync waits whose target blocks never execute — no further
+  worker threads are ever spawned in lsd (2 threads total, both parked).
+  Compare wifismp1 (90 s+, DB pre-seeded by 0069): main had reached
+  CFRunLoop, XPC unanswered — same family: sync-dispatch to a queue with
+  no available/spawned worker never completes on the new kernel
+  (workqueue thread delivery), while 0069 completes seeding fine.
+- NEXT VARIANT (global sync-stub inlining, RE report's last resort —
+  now justified): in dyld_shared_cache_arm64.01 replace the 12-byte
+  _dispatch_sync stub (fileoff 0x1ccae64) and _dispatch_barrier_sync stub
+  (0x1ccad2c) with `mov x0,x1; ldr x16,[x1,#16]; br x16`
+  (aa0103e0 f9400830 d61f0200) so sync blocks execute inline on the caller
+  thread; combined with the Clean RET (already in ios16-root-wifi).
+  Risk: ordering/concurrency semantics change for all CoreServices syncs;
+  acceptable for a bring-up test. Build: re-patch VM wifi raw (prologue
+  ret + stub inlines; surgical site left in place, unreachable under RET),
+  img2simg -> ios16-root-inline.simg, integrity-verify, flash, boot
+  shim-boot-wifi.img, USER reports screen.
+- CI: sweet-wifi-0239 48846263619 + sweet-bt 48846269943 did not produce
+  artifacts (failed ~15 min); relaunched 2026-12-11.
+- Inline variant BUILT (VM wifi raw re-patched): _LSDatabaseClean prologue
+  -> ret (again); _dispatch_sync stub @0x1ccae64 and _dispatch_barrier_sync
+  stub @0x1ccad2c (patterns verified: adrp/ldr/br) -> aa0103e0 f9400830
+  d61f0200 (mov x0,x1; ldr x16,[x1,#16]; br x16). Cache SHA-256
+  71ac4f0d...; fsck OK. img2simg (first attempt ENOSPC in VM — partial
+  file, discarded; freed surg simg in VM, redone) ->
+  ~/sweet-work/ios16-root-inline.simg SHA-256
+  58f83d797333ac7294f953988e5f6f97e65f22f84de7d0482e14eb8bb5f3130a;
+  integrity verified (logical SHA-256 a4131a681b1d4ba7a9cc6befcf46b103ecec2e76c4ed65c72ffe3883641997a5).
+  CI relaunched: sweet-wifi-0239 run 48864590382, sweet-bt run 48864596357.
+- NEXT: flash ios16-root-inline.simg; boot shim-boot-wifi.img; USER screen
+  report. If lock screen: test app open, then install wland/BlueTool when
+  CI artifacts land. If still logo: early-sampler on inline image to find
+  the next blocked sync (probably XPC/mach side), or kernel workqueue
+  archaeology between 0069 and current.
+
+## 2026-12-20 (later): static CA install for 5 Marble wallpapers; -2218 diagnostic
+- Installed static CA contents for all 5 Marble configs (Lavender 49201, Sage 49202, Mist Blue 49203, White 49204, Black 49205) by copying /tmp/phone-diag/pbcfg_marble/<uuid>/versions/0/contents into the phone data store (replacing the laggy real Marble CA). Verified with `sweetposterset --list`: 5 configs, selected lock screen = 49D2B6E0 (Lavender 49201). No laggy CA.
+- Diagnostic boot (boot/shim-boot-26-wifi-port-diag.img) captured PosterBoard os_log: extensions launch and reload descriptors succeeds ("finished with paths ... role=PRPosterRoleLockScreen"), but ingestion fails with Error Domain=generalErrorDomain Code=0 errno=-1 because the descriptor identifier directory (e.g. .../descriptors/<uuid>/com.apple.posterkit.provider.descriptor.identifier) does not exist. -2218 persists for dynamic extensions.
+- Phone black after reboot: kill backboardd to restore display.
