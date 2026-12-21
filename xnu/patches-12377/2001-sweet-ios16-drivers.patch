@@ -20989,7 +20989,7 @@ new file mode 100644
 index 0000000..dfe734d
 --- /dev/null
 +++ b/iokit/Kernel/arm/SweetNativeAdrenoClient.cpp
-@@ -0,0 +1,670 @@
+@@ -0,0 +1,669 @@
 +/* SPDX-License-Identifier: MIT
 + * IOKit transport for the real NativeAdreno ABI. One compositor connection,
 + * one resource gate, synchronous quiescence before VM edits/cache publication.
