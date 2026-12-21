@@ -90,8 +90,20 @@ jobs:
           ls dxb/patches/26.0 | head -20
 
       - name: Deps
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_ANALYTICS: "1"
         run: |
-          brew install jq gum bash cmake ninja
+          for t in jq gum bash cmake ninja; do
+            if command -v "$t" >/dev/null 2>&1; then
+              echo "$t already installed: $(command -v "$t")"
+            else
+              echo "installing $t"
+              # 300 s limit: a stalled Homebrew download must not hang the job
+              perl -e 'alarm shift; exec @ARGV' 300 brew install "$t" || echo "warning: brew install $t failed"
+            fi
+          done
           # build.sh only checks that xcodes exists (Xcode is preinstalled)
           printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/xcodes >/dev/null
           sudo chmod +x /usr/local/bin/xcodes
