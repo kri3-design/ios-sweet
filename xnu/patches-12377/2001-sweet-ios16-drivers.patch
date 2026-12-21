@@ -17609,12 +17609,12 @@ index 362a89b..c239d8a 100644
  		allowed = sid == 0 && (peripheral == 0x10 || peripheral == 0x11 ||
 -		    peripheral == 0x12 || peripheral == 0x13 || peripheral == 0x48);
 +		    peripheral == 0x12 || peripheral == 0x13 || peripheral == 0x48 ||
-+		    peripheral == 0xb6 || peripheral == 0x60 || peripheral == 0x15 || peripheral == 0x16 ||
-+		    peripheral == 0x08);   /* 0x08: PM6150 PON (reboot reason, sweet_reboot.c) */
++		    peripheral == 0xb6 || peripheral == 0x60 || peripheral == 0x61 || peripheral == 0x15 || peripheral == 0x16 ||
++		    peripheral == 0x08);   /* 0x08: PM6150 PON (reboot reason); 0x61: RTC alarm data (wall clock offset, 2031) */
  	}
  	if (!sp_ready || !out || addr > 0xffffu || !allowed) {
  		return -1;
-@@ -227,9 +231,13 @@ sweet_spmi_charger_writes(void)
+@@ -227,9 +231,14 @@ sweet_spmi_charger_writes(void)
  static bool
  sp_write_allowed(unsigned sid, unsigned addr, unsigned len)
  {
@@ -17623,8 +17623,9 @@ index 362a89b..c239d8a 100644
  		return false;
  	}
 +	if (!sweet_board_beryllium()) {
-+		/* ios-sweet: PM6150 PON_SOFT_RB_SPARE (reboot reason, sweet_reboot.c) only */
-+		return sid == 0 && addr == 0x088fu && len == 1;
++		/* ios-sweet: PM6150 PON_SOFT_RB_SPARE (reboot reason, sweet_reboot.c) and the RTC alarm data
++		 * registers 0x6140..0x6143 (wall clock offset kept by sweetKeepRtcOffset, 2031) only */
++		return sid == 0 && ((addr == 0x088fu && len == 1) || (addr >= 0x6140u && addr + len <= 0x6144u));
 +	}
  	if (sid == 2) {
  		if (!sp_charger_writes || len != 1) {
@@ -20617,10 +20618,12 @@ index 56b6f9c..d1ee468 100644
  }
  
  void
-@@ -397,19 +495,69 @@ SweetBattery::timerFired(OSObject *owner, IOTimerEventSource *sender)
+@@ -397,19 +495,135 @@ SweetBattery::timerFired(OSObject *owner, IOTimerEventSource *sender)
++static void sweetKeepRtcOffset(void);
  	SweetBattery *self = OSDynamicCast(SweetBattery, owner);
  	if (self && self->fRunning) {
  		self->poll();
++		sweetKeepRtcOffset();
 -		sender->setTimeoutMS(30000);
 +		sender->setTimeoutMS(5000);   /* 0156: plug/unplug within seconds */
  	}
@@ -20628,11 +20631,52 @@ index 56b6f9c..d1ee468 100644
  
 +/*
 + * 0166: set the calendar from the PM6150 RTC (Linux rtc-pm8xxx, pm8941 layout: control 0x6046 bit 7
-+ * enabled, seconds 0x6048-0x604b little endian; re-read when the low byte moved). Without it every
-+ * boot's calendar starts at the epoch and kern.boottime is the same ~40 s each boot; wland's auto
-+ * start compares it with /var/local/wland.boot and exits "already started in this boot" whenever
-+ * it repeats (0145c, 0153, 0154: no Wi-Fi). Only when the calendar is still before 2001.
++ * enabled, seconds 0x6048-0x604b little endian; re-read when the low byte moved).
++ * 2031: the counter cannot be set by the AP either, so the wall clock lives in an offset stored in
++ * the RTC alarm data registers 0x6140-0x6143 (the PM8998 trick, patch 0245), used only while the alarm
++ * is disabled (ALARM_CTRL 0x6146 bit 7 clear). sweetKeepRtcOffset() keeps that offset current.
 + */
++static uint32_t
++sweetRtcRaw(void)
++{
++	uint8_t ctl = 0, b[4], low = 0;
++	if (sweet_spmi_read(0, 0x6046, &ctl) || !(ctl & 0x80u)) {
++		return 0;       /* not readable or RTC disabled */
++	}
++	for (int attempt = 0; attempt < 3; attempt++) {
++		bool ok = true;
++		for (unsigned i = 0; i < 4 && ok; i++) {
++			ok = !sweet_spmi_read(0, 0x6048 + i, &b[i]);
++		}
++		if (!ok || sweet_spmi_read(0, 0x6048, &low)) {
++			return 0;
++		}
++		if (low == b[0]) {
++			return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
++		}
++	}
++	return 0;       /* kept moving while read */
++}
++
++/* Stored offset; 0 when the alarm is armed (not ours) or unreadable. */
++static uint32_t
++sweetRtcOffset(void)
++{
++	uint8_t actl = 0x80, b[4];
++	if (sweet_spmi_read(0, 0x6146, &actl) || (actl & 0x80u)) {
++		return 0;
++	}
++	for (unsigned i = 0; i < 4; i++) {
++		if (sweet_spmi_read(0, 0x6140 + i, &b[i])) {
++			return 0;
++		}
++	}
++	return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
++}
++
++#define SWEET_RTC_T_MIN 1735689600ull   /* 2025-01-01 */
++#define SWEET_RTC_T_MAX 4102444800ull   /* 2100-01-01 */
++
 +static void
 +sweetSetCalendarFromRtc(void)
 +{
@@ -20642,35 +20686,58 @@ index 56b6f9c..d1ee468 100644
 +	if (now > 978307200) {
 +		return;
 +	}
-+	uint8_t ctl = 0, b[4], low = 0;
-+	if (sweet_spmi_read(0, 0x6046, &ctl) || !(ctl & 0x80u)) {
-+		IOLog("SWEET RTC: PM6150 RTC not readable or disabled (ctl %#x)\n", ctl);
++	uint32_t raw = sweetRtcRaw();
++	if (raw == 0) {
++		IOLog("SWEET RTC: PM6150 RTC not readable or disabled\n");
 +		return;
 +	}
-+	for (int attempt = 0; attempt < 3; attempt++) {
-+		bool ok = true;
-+		for (unsigned i = 0; i < 4 && ok; i++) {
-+			ok = !sweet_spmi_read(0, 0x6048 + i, &b[i]);
-+		}
-+		if (!ok || sweet_spmi_read(0, 0x6048, &low)) {
-+			IOLog("SWEET RTC: PM6150 RTC read failed\n");
-+			return;
-+		}
-+		if (low == b[0]) {
-+			uint32_t secs = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
-+			if (secs < 86400u) {
-+				IOLog("SWEET RTC: PM6150 RTC %u s: too small, calendar left alone\n", secs);
-+				return;
-+			}
-+			clock_set_calendar_microtime((clock_sec_t)secs, 0);
-+			clock_sec_t bs = 0;
-+			clock_usec_t bus = 0;
-+			clock_get_boottime_microtime(&bs, &bus);
-+			IOLog("SWEET RTC: calendar set from the PM6150 RTC: %u s (boot time now %lu)\n", secs, (unsigned long)bs);
-+			return;
-+		}
++	uint32_t off = sweetRtcOffset();
++	uint64_t t = (uint64_t)raw + off;
++	if (off == 0 || t < SWEET_RTC_T_MIN || t >= SWEET_RTC_T_MAX) {
++		t = ((uint64_t)raw >= SWEET_RTC_T_MIN && (uint64_t)raw < SWEET_RTC_T_MAX) ? raw : 0;
 +	}
-+	IOLog("SWEET RTC: PM6150 RTC kept moving while read\n");
++	if (t == 0) {
++		IOLog("SWEET RTC: PM6150 RTC %u s (offset %u): too small, calendar left alone\n", raw, off);
++		return;
++	}
++	clock_set_calendar_microtime((clock_sec_t)t, 0);
++	clock_sec_t bs = 0;
++	clock_usec_t bus = 0;
++	clock_get_boottime_microtime(&bs, &bus);
++	IOLog("SWEET RTC: calendar set from the PM6150 RTC: raw %u offset %u -> %llu s (boot time now %lu)\n",
++	    raw, off, t, (unsigned long)bs);
++}
++
++/* Every battery poll: keep the offset so the next boot starts at this time. */
++static void
++sweetKeepRtcOffset(void)
++{
++	static uint32_t failed_want;
++	clock_sec_t now = 0;
++	clock_usec_t us = 0;
++	clock_get_calendar_microtime(&now, &us);
++	if ((uint64_t)now < SWEET_RTC_T_MIN || (uint64_t)now >= SWEET_RTC_T_MAX) {
++		return;
++	}
++	uint32_t raw = sweetRtcRaw();
++	if (raw == 0 || (uint64_t)now < raw) {
++		return;
++	}
++	uint32_t want = (uint32_t)((uint64_t)now - raw);
++	uint32_t off = sweetRtcOffset();
++	if (off == want && off != 0) {
++		return;
++	}
++	if (want == failed_want) {
++		return;         /* the same target failed before: do not log it every 5 s */
++	}
++	uint8_t d[4] = { (uint8_t)want, (uint8_t)(want >> 8), (uint8_t)(want >> 16), (uint8_t)(want >> 24) };
++	bool ok = sweet_spmi_write(0, 0x6140, &d[0], 2) == 0 && sweet_spmi_write(0, 0x6142, &d[2], 2) == 0;
++	uint32_t back = sweetRtcOffset();
++	if (!ok || back != want) {
++		failed_want = want;
++	}
++	IOLog("SWEET RTC: offset %u -> %u (raw %u, time %llu)%s\n", off, want, raw, (uint64_t)now, (ok && back == want) ? "" : " FAILED");
 +}
 +
  bool

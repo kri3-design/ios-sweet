@@ -7361,3 +7361,38 @@ What it took today (in order): 0058 HID services (Apple IOHIDFamily-1915 user cl
 - Installed static CA contents for all 5 Marble configs (Lavender 49201, Sage 49202, Mist Blue 49203, White 49204, Black 49205) by copying /tmp/phone-diag/pbcfg_marble/<uuid>/versions/0/contents into the phone data store (replacing the laggy real Marble CA). Verified with `sweetposterset --list`: 5 configs, selected lock screen = 49D2B6E0 (Lavender 49201). No laggy CA.
 - Diagnostic boot (boot/shim-boot-26-wifi-port-diag.img) captured PosterBoard os_log: extensions launch and reload descriptors succeeds ("finished with paths ... role=PRPosterRoleLockScreen"), but ingestion fails with Error Domain=generalErrorDomain Code=0 errno=-1 because the descriptor identifier directory (e.g. .../descriptors/<uuid>/com.apple.posterkit.provider.descriptor.identifier) does not exist. -2218 persists for dynamic extensions.
 - Phone black after reboot: kill backboardd to restore display.
+
+## 2026-12-21: PerfPowerServices spin, app test, wall clock (RTC), wifi-port catch-up
+- Gallery previews root cause (found earlier today): PosterBoard refused Metal
+  ("SWEET RENDER: PosterBoard refused: no free extra Metal slot") and crashed.
+  Fixed in 2001: extra GPU slots 3 -> 6, all poster extension processes in
+  extra_client list, slot_open[7] (wifi-port commits 5f0aa34, bf10c9b).
+- wifi-port had forked from main at af7e8ab and missed 18 later main patches.
+  Brought over 7 tested perf/display patches (commit 2b6a729): 2019 QSEED3LITE
+  hw scaler (0x2004), 2020 surface pool BGA, 2022 steer UI threads, 2023/2024
+  early copy, 2025 vsync lock, 2027 SpringBoard fast core. Skipped 2021
+  (extra GPU clients: text conflict with our extra_client edits; no FPS gain
+  on main), 2012-2018 (BT/modem/PPM), 2028/2029. CI run 50863998663 building.
+- PerfPowerServices burned 100% of one core. Its LaunchDaemon plist was moved
+  to /private/var/tmp/perfpow-backup/com.apple.PerfPowerServices.plist.disabled
+  (backup copy kept). After the reboot it runs at ~0% CPU (starts on demand).
+- Time did not survive a reboot (back to 1970). 2001 now keeps the wall clock in
+  an RTC offset: PM6150 read allow-list gets peripheral 0x61, SPMI write allow
+  gets alarm data 0x6140..0x6143, sweetSetCalendarFromRtc() reads raw RTC
+  (0x6046 bit7, 0x6048..3, re-read when low byte moves) plus the offset from
+  0x6140..3 when ALARM_CTRL 0x6146 bit7 is clear, and sweetKeepRtcOffset()
+  (every 5 s, called from SweetBattery::timerFired) writes now - raw. Same
+  scheme as patch 0245 for beryllium. Not yet built/tested.
+- App test while unlocked (sweettouch swipe 187 790 187 200 300): all 16 apps
+  returned 0 from sweetopen and stayed running (Preferences, Safari, Clock,
+  Calculator, Photos, Messages, Mail, Maps, Camera, AppStore, Music, Weather,
+  Reminders, Notes, Files, Wallet). New crash: fileproviderd-2026-12-21-101144.ips
+  (SIGABRT __assert_rtn in FileProviderDaemon, not looping; Photos still runs).
+  backboardd-2026-12-21-100502.ips: SIGSEGV in libSweetNativeBackend.dylib
+  (Mesa ir3 worker) once during locked-launch testing; backboardd restarted.
+- Display now: kern.sweet_fb mode=copy hw=0 flip=1 copy_us=11990 (CPU scaling
+  828x1792 -> 1080x2400 in software, ~12 ms per frame). Waiting for CI build
+  with QSEED3LITE hw=1. Old Dec-19 main log (logs/ios26/persist-failed2.txt)
+  shows the hw scaler did work on SM7150: qseed3 v0x2004 828x1792 -> 1080x2400.
+- Boot log check: old kernel log in last 4 MiB of userdata (OrangeFox tool
+  tools/sweet-log-pull.sh). Screenshots via sweetshot return black; rely on SSH.
