@@ -95,7 +95,7 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
           HOMEBREW_NO_ANALYTICS: "1"
         run: |
-          for t in jq gum bash cmake ninja; do
+          for t in jq cmake ninja; do
             if command -v "$t" >/dev/null 2>&1; then
               echo "$t already installed: $(command -v "$t")"
             else
@@ -104,9 +104,18 @@ jobs:
               perl -e 'alarm shift; exec @ARGV' 300 brew install "$t" || echo "warning: brew install $t failed"
             fi
           done
-          # build.sh only checks that xcodes exists (Xcode is preinstalled)
-          printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/xcodes >/dev/null
-          sudo chmod +x /usr/local/bin/xcodes
+          # build.sh only checks that gum and xcodes exist. gum is used only for the interactive
+          # menu (we pass MACOS_VERSION), xcodes only when Xcode is missing (it is preinstalled).
+          # Do not brew-install gum: on the Intel runner it builds from source, times out, and
+          # then build.sh runs `brew install jq gum xcodes bash cmake ninja` again (long rebuild,
+          # then a brew link error).
+          for t in gum xcodes; do
+            printf '#!/bin/sh\nexit 0\n' | sudo tee "/usr/local/bin/$t" >/dev/null
+            sudo chmod +x "/usr/local/bin/$t"
+          done
+          for t in jq gum xcodes cmake ninja; do
+            command -v "$t" >/dev/null 2>&1 || { echo "missing tool after Deps: $t"; exit 1; }
+          done
           sw_vers
           ls -d /Applications/Xcode*.app
           XC=$(ls -d /Applications/Xcode_26.1*.app 2>/dev/null | sort -V | tail -1)
