@@ -20459,13 +20459,15 @@ diff --git a/iokit/Kernel/arm/SweetBattery.cpp b/iokit/Kernel/arm/SweetBattery.c
 index 56b6f9c..d1ee468 100644
 --- a/iokit/Kernel/arm/SweetBattery.cpp
 +++ b/iokit/Kernel/arm/SweetBattery.cpp
-@@ -14,6 +14,7 @@
+@@ -14,6 +14,9 @@
  #include <pexpert/pexpert.h>
  #include "../../../bsd/dev/sweet_board.h"
  /* bsd/dev/sweet_spmi.c */
 +#include <kern/clock.h>
  extern "C" int sweet_spmi_init(void);
  extern "C" int sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out);
++extern "C" int sweet_spmi_write(unsigned sid, unsigned addr, const uint8_t *data, unsigned len);
++static void sweetKeepRtcOffset(void);
  
 @@ -45,6 +46,13 @@ private:
  	IOTimerEventSource *fTimer;
@@ -20618,8 +20620,7 @@ index 56b6f9c..d1ee468 100644
  }
  
  void
-@@ -397,19 +495,135 @@ SweetBattery::timerFired(OSObject *owner, IOTimerEventSource *sender)
-+static void sweetKeepRtcOffset(void);
+@@ -397,19 +495,134 @@ SweetBattery::timerFired(OSObject *owner, IOTimerEventSource *sender)
  	SweetBattery *self = OSDynamicCast(SweetBattery, owner);
  	if (self && self->fRunning) {
  		self->poll();
