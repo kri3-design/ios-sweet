@@ -20620,7 +20620,7 @@ index 56b6f9c..d1ee468 100644
  }
  
  void
-@@ -397,19 +495,134 @@ SweetBattery::timerFired(OSObject *owner, IOTimerEventSource *sender)
+@@ -397,19 +495,148 @@ SweetBattery::timerFired(OSObject *owner, IOTimerEventSource *sender)
  	SweetBattery *self = OSDynamicCast(SweetBattery, owner);
  	if (self && self->fRunning) {
  		self->poll();
@@ -20714,12 +20714,26 @@ index 56b6f9c..d1ee468 100644
 +sweetKeepRtcOffset(void)
 +{
 +	static uint32_t failed_want;
++	static clock_sec_t last_now;
++	static unsigned retry;
 +	clock_sec_t now = 0;
 +	clock_usec_t us = 0;
 +	clock_get_calendar_microtime(&now, &us);
 +	if ((uint64_t)now < SWEET_RTC_T_MIN || (uint64_t)now >= SWEET_RTC_T_MAX) {
++		/*
++		 * 2032: early boot, or a later boot step reset the calendar (it showed 1970 while the phone
++		 * ran): set it again from the RTC, at most every 30 s, and leave the stored offset alone.
++		 */
++		if (retry++ % 6 == 0) {
++			sweetSetCalendarFromRtc();
++		}
++		last_now = 0;
 +		return;
 +	}
++	if (last_now != 0 && now - last_now < 3) {
++		return;         /* the calendar did not advance (not running yet): do not move the offset */
++	}
++	last_now = now;
 +	uint32_t raw = sweetRtcRaw();
 +	if (raw == 0 || (uint64_t)now < raw) {
 +		return;
